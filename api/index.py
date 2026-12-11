@@ -1,0 +1,291 @@
+"""지하철 예상 혼잡도 API (FastAPI) - 코레일 + 서울교통공사, Vercel 배포용"""
+import os
+import re
+import time
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import quote
+from zoneinfo import ZoneInfo
+
+import requests
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.staticfiles import StaticFiles
+
+try:  # 로컬 개발 시 .env 사용 (Vercel에서는 환경변수 설정 사용)
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
+KST = ZoneInfo("Asia/Seoul")
+API_KEY = os.environ.get("SEOUL_SUBWAY_KEY", "")
+BASE_URL = "http://swopenAPI.seoul.go.kr/api/subway/{key}/json/realtimeStationArrival/0/60/{station}"
+CACHE_TTL = 15           # 초 (호출 제한 방지)
+MIN_PER_STATION = 2.5    # 초 단위 값이 없을 때 정거장 1개당 추정 소요 시간(분)
+BIG_GAP_MIN = 10         # 앞 열차와 이 간격(분) 이상이면 혼잡 가산
+MAX_ETA_MIN = 30         # 이보다 먼 열차는 '다음 열차'로 보기 어려워 표시하지 않음
+STALE_MARGIN_MIN = 1.0   # 보정 후 이 시간(분) 넘게 지나간 열차는 이미 출발한 것으로 보고 제외
+
+# 지원 호선 (API의 subwayId)
+LINE_NAMES = {
+    "1001": "1호선", "1002": "2호선", "1003": "3호선", "1004": "4호선",
+    "1005": "5호선", "1006": "6호선", "1007": "7호선", "1008": "8호선",
+    "1009": "9호선", "1032": "GTX-A", "1063": "경의중앙선", "1065": "공항철도",
+    "1067": "경춘선", "1075": "수인분당선", "1077": "신분당선", "1081": "경강선",
+    "1092": "우이신설선", "1093": "서해선", "1094": "신림선",
+}
+
+# API가 쓰는 이름 -> 화면에 보여줄 이름 (API 쪽 표기가 실제 역명과 다른 경우)
+DISPLAY_NAMES = {"세종왕릉": "세종대왕릉"}
+API_NAMES = {v: k for k, v in DISPLAY_NAMES.items()}
+
+
+def api_station(name: str) -> str:
+    """화면용 역 이름 -> API 호출용 이름"""
+    return API_NAMES.get(name, name)
+
+
+def pretty(text: str | None) -> str | None:
+    """API가 돌려준 문구 속 역 이름을 화면용 이름으로 치환"""
+    if not text:
+        return text
+    for api_name, shown in DISPLAY_NAMES.items():
+        text = text.replace(api_name, shown)
+    return text
+
+
+app = FastAPI(title="Subway Crowd API")
+_cache: dict[str, tuple[float, list]] = {}
+
+
+# ---------- 외부 API 호출 (+ 캐싱) ----------
+def fetch_arrivals(station: str) -> list[dict]:
+    if not API_KEY:
+        raise HTTPException(500, "SEOUL_SUBWAY_KEY 환경변수가 설정되지 않았습니다.")
+
+    now = time.time()
+    hit = _cache.get(station)
+    if hit and now - hit[0] < CACHE_TTL:
+        return hit[1]
+
+    url = BASE_URL.format(key=API_KEY, station=quote(station))
+    try:
+        data = requests.get(url, timeout=8).json()
+    except Exception as e:
+        raise HTTPException(502, f"서울시 API 호출 실패: {e}")
+
+    err = data.get("errorMessage", data)
+    code = err.get("code", "")
+    if code == "INFO-200":  # 데이터 없음 (운행 종료 / 미지원 역)
+        rows: list = []
+    elif "realtimeArrivalList" in data:
+        rows = data["realtimeArrivalList"]
+    else:
+        raise HTTPException(502, f"서울시 API 오류: {code} {err.get('message', '')}")
+
+    _cache[station] = (now, rows)
+    return rows
+
+
+# ---------- 도착 정보 파싱 ----------
+def stations_away(item: dict) -> int | None:
+    cd = item.get("arvlCd")
+    if cd in ("0", "1"):
+        return 0
+    if cd in ("3", "4", "5"):
+        return 1
+    m = re.search(r"\[(\d+)\]번째", item.get("arvlMsg2", ""))
+    return int(m.group(1)) if m else None
+
+
+def elapsed_min(recptn_dt: str, now: datetime) -> float:
+    """데이터 생성 시각(recptnDt) 이후 흐른 시간(분)."""
+    try:
+        t = datetime.strptime(recptn_dt, "%Y-%m-%d %H:%M:%S").replace(tzinfo=KST)
+        return max(0.0, (now - t).total_seconds() / 60)
+    except Exception:
+        return 0.0
+
+
+def estimate(item: dict, now: datetime):
+    """(보정된 남은 분, 정거장 수, 추정치 여부) 또는 None(이미 출발/정보 없음).
+
+    API 안내: recptnDt와 현재 시각의 차이만큼 열차가 더 진행한 것으로 보정해야 함.
+    """
+    cd = item.get("arvlCd")
+    n = stations_away(item)
+    if cd == "2":              # 출발 (이미 떠남)
+        return None
+    try:
+        sec = int(item.get("barvlDt") or 0)
+    except ValueError:
+        sec = 0
+    if cd in ("0", "1"):       # 진입/도착
+        base, is_est = 0.0, False
+    elif sec > 0:              # 남은 초를 주는 구간: 실측값
+        base, is_est = sec / 60, False
+    elif n is not None:        # 남은 초가 없는 구간: 정거장 수로 추정
+        base, is_est = n * MIN_PER_STATION, True
+    else:
+        return None
+
+    remaining = base - elapsed_min(item.get("recptnDt", ""), now)
+    if remaining < -STALE_MARGIN_MIN:   # 이미 지나간 열차
+        return None
+    return max(0.0, remaining), n, is_est
+
+
+def destination(item: dict) -> str | None:
+    """행선지. bstatnNm이 비정상('-2' 등)이면 trainLineNm('불암산행 - 삼각지방면')에서 추출."""
+    ok = lambda t: bool(re.search(r"[가-힣A-Za-z]", t or ""))
+    name = (item.get("bstatnNm") or "").strip()
+    if ok(name):
+        return name
+    m = re.match(r"\s*(.+?)행", item.get("trainLineNm") or "")
+    if m and ok(m.group(1)):
+        return m.group(1).strip()
+    return None
+
+
+def heading(item: dict) -> str | None:
+    """'문산행 - 신촌(경의중앙선)방면 (급행)' -> '신촌(경의중앙선)방면'"""
+    m = re.search(r"-\s*(.+?방면)", item.get("trainLineNm") or "")
+    return m.group(1).strip() if m else None
+
+
+def minutes_ago(recptn_dt: str) -> int | None:
+    try:
+        t = datetime.strptime(recptn_dt, "%Y-%m-%d %H:%M:%S").replace(tzinfo=KST)
+        return max(0, int((datetime.now(KST) - t).total_seconds() // 60))
+    except Exception:
+        return None
+
+
+# ---------- 규칙 기반 혼잡도 ----------
+def crowd_level(item: dict, direction: str, gap_min: float, now: datetime) -> dict:
+    score, reasons = 0, []
+    h, weekend = now.hour, now.weekday() >= 5
+
+    if weekend:
+        score -= 1; reasons.append("주말 (-1)")
+    else:
+        morning, evening = 7 <= h < 10, 18 <= h < 21
+        if morning or evening:
+            score += 2; reasons.append("출퇴근 시간대 (+2)")
+        # 상행/하행 규칙은 상·하행 구분이 있는 노선에만 적용 (2호선 내선/외선 등은 제외)
+        if morning and direction == "상행":
+            score += 1; reasons.append("출근 시간 상행 (+1)")
+        if evening and direction == "하행":
+            score += 1; reasons.append("퇴근 시간 하행 (+1)")
+
+    if item.get("btrainSttus") in ("급행", "특급", "ITX"):
+        score += 1; reasons.append("급행 (+1)")
+    if gap_min >= BIG_GAP_MIN:
+        score += 1; reasons.append(f"앞 열차와 간격 큼 (약 {round(gap_min)}분, +1)")
+
+    level = "여유" if score <= 0 else "보통" if score <= 2 else "혼잡"
+    return {"level": level, "score": score, "reasons": reasons}
+
+
+# ---------- 엔드포인트 ----------
+@app.get("/api/health")
+def health():
+    return {"ok": True, "key_set": bool(API_KEY)}
+
+
+@app.get("/api/arrivals")
+def arrivals(
+    station: str = Query(..., description="역 이름 (예: 의왕)"),
+    line: str | None = Query(None, description="호선 ID (예: 1001). 없으면 전 호선"),
+    direction: str | None = Query(None, description="상행/하행/내선/외선 (없으면 전부)"),
+    limit: int = Query(3, ge=1, le=5),
+):
+    items = [
+        i for i in fetch_arrivals(api_station(station))
+        if i.get("subwayId") in LINE_NAMES and (line is None or i["subwayId"] == line)
+    ]
+    now = datetime.now(KST)
+
+    lines = []
+    for sid in sorted({i["subwayId"] for i in items}):
+        # 같은 상·하행이라도 갈래(예: 구로 하행 = 구일방면 / 가산디지털단지방면)는 따로 묶는다
+        groups: dict[tuple[str, str], list] = {}
+        for i in items:
+            d = i.get("updnLine")
+            if i["subwayId"] != sid or not d or (direction and direction != d):
+                continue
+            groups.setdefault((d, heading(i) or ""), []).append(i)
+
+        dirs = []
+        for (d, head), rows in sorted(groups.items()):
+            trains = []
+            for i in rows:
+                est = estimate(i, now)
+                if est and est[0] <= MAX_ETA_MIN:
+                    trains.append((est, i))
+            trains.sort(key=lambda x: x[0][0])
+
+            cards, prev = [], None
+            for (mins, n, is_est), i in trains[:limit]:
+                gap = 0 if prev is None else mins - prev
+                prev = mins
+                cards.append({
+                    "trainNo": i.get("btrainNo"),
+                    "destination": pretty(destination(i)),
+                    "type": i.get("btrainSttus"),
+                    "message": pretty(i.get("arvlMsg2")),
+                    "stationsAway": n,
+                    "etaMinutes": round(mins),  # recptnDt 시차 보정 후
+                    "etaIsEstimate": is_est,
+                    "updatedMinAgo": minutes_ago(i.get("recptnDt", "")),
+                    "crowd": crowd_level(i, d, gap, now),
+                })
+
+            note = None
+            if not cards:  # 종착역 등: 이미 출발한 열차 정보만 오는 경우
+                departed = [elapsed_min(i.get("recptnDt", ""), now) for i in rows if i.get("arvlCd") == "2"]
+                if departed:
+                    note = f"다음 열차 정보가 제공되지 않습니다. 확인된 가장 최근 열차는 약 {round(min(departed))}분 전 출발했습니다."
+                else:
+                    note = f"{MAX_ETA_MIN}분 안에 도착하는 열차 정보가 없습니다."
+            dirs.append({"direction": d, "heading": pretty(head) or None, "trains": cards, "note": note})
+        if dirs:
+            lines.append({"subwayId": sid, "lineName": LINE_NAMES[sid], "directions": dirs})
+
+    return {
+        "station": station,
+        "now": now.strftime("%Y-%m-%d %H:%M:%S"),
+        "note": "혼잡도는 규칙 기반 예상치입니다. 코레일 구간 도착 시간은 정거장 수 기반 추정치입니다.",
+        "lines": lines,
+    }
+
+
+@app.get("/api/debug")
+def debug(station: str = Query(...)):
+    """원본 응답 행과 표시/제외 여부를 보여주는 점검용 (제출 전 삭제해도 됨)."""
+    rows = fetch_arrivals(api_station(station))
+    now = datetime.now(KST)
+    out = []
+    for i in rows:
+        sid = i.get("subwayId")
+        if sid not in LINE_NAMES:
+            status = "제외: 미지원 호선"
+        elif estimate(i, now):
+            status = "표시 대상"
+        else:
+            status = "제외: 이미 출발했거나 시간 정보 없음/시차 보정 후 지나감"
+        out.append({
+            "line": LINE_NAMES.get(sid, sid), "updnLine": i.get("updnLine"),
+            "trainLineNm": i.get("trainLineNm"), "bstatnNm": i.get("bstatnNm"),
+            "type": i.get("btrainSttus"), "arvlCd": i.get("arvlCd"),
+            "arvlMsg2": i.get("arvlMsg2"), "barvlDt": i.get("barvlDt"),
+            "recptnDt": i.get("recptnDt"), "status": status,
+        })
+    return {"station": station, "rowCount": len(rows),
+            "totalCount": rows[0].get("totalCount") if rows else None, "rows": out}
+
+
+# 로컬 실행(uvicorn)에서도 화면이 보이도록 정적 파일 제공. Vercel에서는 public/ 을 직접 서빙함.
+if not os.environ.get("VERCEL"):
+    _public = Path(__file__).resolve().parent.parent / "public"
+    app.mount("/", StaticFiles(directory=_public, html=True), name="public")
