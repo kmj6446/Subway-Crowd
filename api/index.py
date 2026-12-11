@@ -4,7 +4,7 @@ import re
 import time
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 from zoneinfo import ZoneInfo
 
 import requests
@@ -58,6 +58,19 @@ def pretty(text: str | None) -> str | None:
 
 app = FastAPI(title="Subway Crowd API")
 router = APIRouter()
+
+
+@app.middleware("http")
+async def restore_path(request: Request, call_next):
+    """Vercel은 rewrite 후 함수에 /api/index 만 넘긴다. vercel.json 이 붙여 준 ?op=xxx 로 /api/xxx 경로를 복원."""
+    if request.url.path.rstrip("/") == "/api/index":
+        op = request.query_params.get("op", "")
+        if re.fullmatch(r"[a-z_]+", op) and op != "index":
+            rest = [(k, v) for k, v in request.query_params.multi_items() if k != "op"]
+            request.scope["path"] = f"/api/{op}"
+            request.scope["raw_path"] = request.scope["path"].encode()
+            request.scope["query_string"] = urlencode(rest).encode()
+    return await call_next(request)
 
 
 @app.exception_handler(StarletteHTTPException)
