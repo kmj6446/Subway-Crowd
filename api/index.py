@@ -8,8 +8,10 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 import requests
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import APIRouter, FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 try:  # 로컬 개발 시 .env 사용 (Vercel에서는 환경변수 설정 사용)
     from dotenv import load_dotenv
@@ -55,6 +57,15 @@ def pretty(text: str | None) -> str | None:
 
 
 app = FastAPI(title="Subway Crowd API")
+router = APIRouter()
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_error(request: Request, exc: StarletteHTTPException):
+    body = {"detail": exc.detail}
+    if exc.status_code == 404:
+        body["path_seen"] = request.url.path  # 경로 문제 진단용
+    return JSONResponse(body, status_code=exc.status_code)
 _cache: dict[str, tuple[float, list]] = {}
 
 
@@ -188,12 +199,12 @@ def crowd_level(item: dict, direction: str, gap_min: float, now: datetime) -> di
 
 
 # ---------- 엔드포인트 ----------
-@app.get("/api/health")
+@router.get("/health")
 def health():
     return {"ok": True, "key_set": bool(API_KEY)}
 
 
-@app.get("/api/arrivals")
+@router.get("/arrivals")
 def arrivals(
     station: str = Query(..., description="역 이름 (예: 의왕)"),
     line: str | None = Query(None, description="호선 ID (예: 1001). 없으면 전 호선"),
@@ -260,7 +271,7 @@ def arrivals(
     }
 
 
-@app.get("/api/debug")
+@router.get("/debug")
 def debug(station: str = Query(...)):
     """원본 응답 행과 표시/제외 여부를 보여주는 점검용 (제출 전 삭제해도 됨)."""
     rows = fetch_arrivals(api_station(station))
@@ -283,6 +294,11 @@ def debug(station: str = Query(...)):
         })
     return {"station": station, "rowCount": len(rows),
             "totalCount": rows[0].get("totalCount") if rows else None, "rows": out}
+
+
+# Vercel이 함수에 넘기는 경로 형태(/api/..., /api/index/..., 접두어 없음)에 상관없이 동작하도록 여러 접두어로 등록
+for _prefix in ("/api", "/api/index", ""):
+    app.include_router(router, prefix=_prefix)
 
 
 # 로컬 실행(uvicorn)에서도 화면이 보이도록 정적 파일 제공. Vercel에서는 public/ 을 직접 서빙함.
