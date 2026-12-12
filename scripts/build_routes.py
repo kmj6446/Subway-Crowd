@@ -27,6 +27,19 @@ COLORS = {
 }
 EXTRA_LINKS = {"1002": [("시청", "충정로")]}   # 순환선 닫기
 
+# 공식 역 순서가 실제 선로와 달라 자동으로 잘못 이어지는 곳을 손으로 고친다.
+#  - 경춘선: 상봉이 갈림길. 청량리-회기-중랑-상봉-망우, 광운대-상봉 (공식 순서는 중랑-광운대-상봉으로 되어 있음)
+#  - 6호선: 응암이 갈림길. 응암 순환(응암-역촌-...-구산-응암)과 새절 방향
+FORCE_EDGES = {
+    "1067": [("중랑", "상봉"), ("광운대", "상봉"), ("상봉", "망우")],
+    "1006": [("구산", "응암순환(상선)"), ("응암순환(상선)", "새절(신사)")],
+}
+FORBID_EDGES = {
+    "1067": [("광운대", "중랑"), ("중랑", "망우")],
+    "1006": [("구산", "새절(신사)")],
+}
+_key = lambda a, b: tuple(sorted((a, b)))
+
 
 def km(a, b):
     p1, p2 = math.radians(a[0]), math.radians(b[0])
@@ -52,11 +65,20 @@ for sid in COLORS:
 
     edges = set()
 
+    forbid = {_key(a, b) for a, b in FORBID_EDGES.get(sid, [])}
+    force = {_key(a, b) for a, b in FORCE_EDGES.get(sid, [])}
+
     def link(a, b):
+        if _key(a, b) in forbid:
+            return
         ra, rb = find(a), find(b)
         if ra != rb:
             parent[ra] = rb
         edges.add(tuple(sorted((a, b))))
+
+    for a, b in FORCE_EDGES.get(sid, []):                              # 0) 손으로 고친 연결 먼저
+        if a in pos and b in pos:
+            link(a, b)
 
     d = df[df.SUBWAY_ID == sid].sort_values("id").drop_duplicates("STATN_NM")
     seq = [(r.id, r.STATN_NM) for r in d.itertuples() if r.STATN_NM in pos]
@@ -64,7 +86,7 @@ for sid in COLORS:
         """a-b 를 잇되, 그 사이에 놓인 역이 있으면 a-c-b 로 잇는다."""
         dab = km(pos[a], pos[b])
         mids = []
-        if dab >= SKIP_MIN_KM:
+        if _key(a, b) not in force and dab >= SKIP_MIN_KM:
             for c in names:
                 if c in (a, b):
                     continue

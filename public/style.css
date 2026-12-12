@@ -102,6 +102,21 @@ select:focus-visible {
 
 /* ---------- 안내 영역 ---------- */
 
+/* 고른 역을 지나는 호선 버튼 줄 */
+.linebar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  background: #fff;
+  font-size: 13px;
+}
+.linebtn { padding: 2px 10px; border-left: 4px solid var(--lc, #999); font-size: 12px; }
+.linebtn.on { background: var(--ink); border-color: var(--ink); border-left-color: var(--lc, #999); color: #fff; }
+
+
 #notice {
   padding: 6px 12px;
   border-bottom: 1px solid #f0e2a8;
