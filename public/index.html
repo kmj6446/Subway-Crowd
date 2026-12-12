@@ -4,28 +4,68 @@
 <title>지하철 열차 위치·예상 혼잡도</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="stylesheet" href="/style.css">
-</head><body>
-<header class="bar">
-  <h1>열차 위치·예상 혼잡도</h1>
+</head>
+<header class="bar top">
+  <div class="brand"><h1>열차 위치·예상 혼잡도</h1><p>내 역에 오는 열차, 얼마나 붐빌까?</p></div>
+  <span class="tools">
+    <button id="helpBtn" type="button" aria-expanded="false" aria-controls="help">사용법</button>
+    <button id="theme" type="button" aria-label="화면 테마 바꾸기" title="라이트/다크 전환">☾</button>
+  </span>
+</header>
+<section id="help" hidden>
+  <ul>
+    <li><b>호선</b>을 고르면 그 호선의 실시간 열차가 지도에 나옵니다. 열차를 누르면 행선지·현재 위치·혼잡도를 볼 수 있어요.</li>
+    <li><b>내 역</b>을 입력하면 열차가 내 역까지 몇 분 걸리는지, 어느 열차가 가장 여유로운지 알려줍니다. (목록 탭)</li>
+    <li><b>시간대</b> 탭에서는 그 역의 하루 혼잡도를 보고, 덜 붐비는 시간을 고를 수 있어요.</li>
+    <li>★를 누르면 자주 가는 역을 저장합니다. 이 브라우저에만 저장돼요.</li>
+  </ul>
+</section>
+<div class="bar controls">
   <label class="field"><span class="sr">호선</span><i id="chip" class="chip" hidden></i><select id="ln"></select></label>
   <input id="st" list="sl" placeholder="내 역 (선택)" aria-label="내 역" size="14" autocomplete="off"><datalist id="sl"></datalist>
   <button id="go" type="button">조회</button>
-  <span class="tabs"><button id="tMap" type="button" class="on">지도</button><button id="tList" type="button">목록</button></span>
-  <span class="legend">
-    <span><i class="dot ok"></i>여유</span><span><i class="dot mid"></i>보통</span><span><i class="dot warn"></i>주의</span><span><i class="dot bad"></i>혼잡</span>
-    <span>굵은 테두리=급행</span>
-  </span>
-</header>
+  <button id="fav" type="button" aria-label="즐겨찾기" title="이 역을 즐겨찾기에 저장" disabled>☆</button>
+  <span class="tabs"><button id="tMap" type="button" class="on">지도</button><button id="tList" type="button">목록</button><button id="tCurve" type="button">시간대</button></span>
+</div>
+<div class="legendbar">
+  <span><i class="dot ok"></i>여유</span><span><i class="dot mid"></i>보통</span><span><i class="dot warn"></i>주의</span><span><i class="dot bad"></i>혼잡</span>
+  <span>굵은 테두리=급행</span>
+</div>
+<div id="favbar" hidden></div>
 <div id="stlines" class="linebar" hidden></div>
 <div id="notice" hidden></div>
 <div id="msg"></div>
-<div id="map"></div><div id="list" hidden></div>
+<div id="map"></div><div id="list" hidden></div><div id="curve" hidden></div>
+<footer id="foot">데이터: 서울 열린데이터광장 실시간 지하철 도착·위치 / 혼잡도: 서울교통공사·서울시메트로9호선 역별 시간대 통계, 코레일 구간은 노선 첨두값 기반 추정 / 지도 © OpenStreetMap</footer>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const CROWD_COLOR = {여유:'#2e9e5b', 보통:'#e6b800', 주의:'#f0700f', 혼잡:'#d32f2f'};
 const SEOUL = [37.5, 127.0];
+
+// ---------- 브라우저 저장소 (막혀 있어도 동작하도록 try/catch) ----------
+const store = {
+  get: k => { try { return localStorage.getItem(k); } catch { return null; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch {} },
+};
+const readList = k => { try { const v = JSON.parse(store.get(k) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
+
+// ---------- 테마 ----------
+function setTheme(t) {
+  document.documentElement.dataset.theme = t;
+  $('theme').textContent = t === 'dark' ? '☀' : '☾';
+  store.set('sc.theme', t);
+}
+setTheme(store.get('sc.theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+$('theme').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+$('helpBtn').onclick = () => { const h = $('help'); h.hidden = !h.hidden; $('helpBtn').setAttribute('aria-expanded', String(!h.hidden)); };
+
+// 노선색 위에 올릴 글자색 (밝은 노선색은 검정, 어두운 노선색은 흰색)
+function textOn(hex) {
+  const n = parseInt((hex || '#555').slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
+  return (0.299 * r + 0.587 * g + 0.114 * b) > 165 ? '#111' : '#fff';
+}
 // 역 이름 비교용: 괄호·공백 제거, '서울역' -> '서울'
 const norm = n => { n = n.replace(/\(.*?\)/g, '').replace(/\s/g, ''); return n.length > 2 && n.endsWith('역') ? n.slice(0, -1) : n; };
 
@@ -103,11 +143,54 @@ function renderStLines() {
   });
 }
 
+// ---------- 즐겨찾기 / 최근 조회 ----------
+let FAV = readList('sc.fav'), RECENT = readList('sc.recent');
+const favKey = (n, id) => id + '|' + n;
+const isFav = () => FAV.some(f => favKey(f.name, f.sid) === favKey(cur.name, cur.sid));
+function pushRecent(name, sid) {
+  RECENT = [{name, sid}, ...RECENT.filter(r => favKey(r.name, r.sid) !== favKey(name, sid))].slice(0, 5);
+  store.set('sc.recent', JSON.stringify(RECENT));
+}
+function goTo(name, sid) { $('ln').value = sid; $('st').value = name; apply(true); }
+function renderFav() {
+  const btn = $('fav'), ok = !!(cur.name && cur.sid);
+  btn.disabled = !ok;
+  btn.classList.toggle('on', ok && isFav());
+  btn.textContent = ok && isFav() ? '★' : '☆';
+  const box = $('favbar'), favSet = new Set(FAV.map(f => favKey(f.name, f.sid)));
+  const rec = RECENT.filter(r => !favSet.has(favKey(r.name, r.sid)) && ST[r.name]);
+  box.textContent = '';
+  box.hidden = !FAV.length && !rec.length;
+  const add = (list, cls, label) => {
+    if (!list.length) return;
+    const l = document.createElement('span'); l.className = 'lbl'; l.textContent = label; box.append(l);
+    list.filter(x => ST[x.name]).forEach(x => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'favbtn ' + cls; b.textContent = `${x.name} · ${LINES[x.sid] || ''}`;
+      b.style.setProperty('--lc', ROUTES.colors[x.sid] || '#999');
+      b.onclick = () => goTo(x.name, x.sid);
+      box.append(b);
+    });
+  };
+  add(FAV, 'fav', '즐겨찾기');
+  add(rec, 'recent', '최근');
+}
+$('fav').onclick = () => {
+  if (!cur.name || !cur.sid) return;
+  FAV = isFav() ? FAV.filter(f => favKey(f.name, f.sid) !== favKey(cur.name, cur.sid)) : [...FAV, {name: cur.name, sid: cur.sid}].slice(-8);
+  store.set('sc.fav', JSON.stringify(FAV));
+  renderFav();
+};
+
 // ---------- 호선·역 선택 처리 ----------
 function apply(center) {
   notice('');
   let name = $('st').value.trim();
   if (name && !ST[name] && ST[name.replace(/역$/, '')]) name = name.replace(/역$/, '');   // '의왕역' -> '의왕'
+  if (name && !ST[name]) {   // '올림픽공원' -> '올림픽공원(한국체대)' 처럼 괄호 표기만 다른 경우
+    const same = Object.keys(ST).filter(n => norm(n) === norm(name));
+    if (same.length === 1) name = same[0];
+  }
   if (name && !ST[name]) { unsupported(name); return; }
   $('st').value = name;
   if (name && !$('ln').value) $('ln').value = ST[name][0];   // 역만 입력하면 그 역의 첫 호선을 고른다
@@ -121,9 +204,12 @@ function apply(center) {
   $('chip').style.setProperty('--lc', ROUTES.colors[sid] || '#999');
 
   renderStLines();
+  if (name) pushRecent(name, sid);
+  renderFav();
   drawRoute(sid);
   if (center || lineChanged) moveMap(sid, name);
   loadList(name);
+  if (!$('curve').hidden) loadCurve();
   refresh();
 }
 $('go').onclick = () => apply(true);
@@ -158,13 +244,23 @@ function drawRoute(sid) {
   for (const k in GEO) {
     const [id, ...nm] = k.split('|');
     if (id !== sid) continue;
-    const name = nm.join('|'), sel = name === cur.name;
+    const name = nm.join('|'), sel = !!cur.name && norm(name) === norm(cur.name);
     L.circleMarker(GEO[k], {radius: sel ? 8 : 3, color: sel ? '#111' : color, weight: sel ? 3 : 1.5, fillColor:'#fff', fillOpacity:1})
       .bindTooltip(name, {permanent: sel, direction:'top'}).addTo(stLayer);
   }
 }
 
 // ---------- 열차 위치 ----------
+// 팝업: 위쪽에 호선 색 머리띠(호선 이름), 아래에 열차 정보. 배경색은 테마를 따른다.
+function trainPopup(d, bodyHtml) {
+  const color = ROUTES.colors[d.line] || '#555';
+  const box = document.createElement('div');
+  box.style.setProperty('--lc', color);
+  box.style.setProperty('--lt', textOn(color));
+  box.innerHTML = `<div class="tp-h"><span>${esc(d.lineName)}</span><button type="button" class="tp-x" aria-label="닫기">×</button></div><div class="tp-b">${bodyHtml}</div>`;
+  box.querySelector('.tp-x').onclick = () => map.closePopup();
+  return box;
+}
 async function refresh() {
   const sid = cur.sid;
   trLayer.clearLayers();
@@ -187,10 +283,10 @@ async function refresh() {
       const to = !d.station ? ''
         : t.toStation ? `<b>${esc(d.station)}까지 약 ${t.toStation.etaMinutes}분</b><br>`
         : `<small>${esc(d.station)} 도착 예정 정보 없음 (내 역으로 오지 않는 열차이거나, 서울시가 아직 제공하지 않는 열차)</small><br>`;
+      const body = `<b class="tp-dest">${t.destination ? esc(t.destination) + '행' : '행선지 확인 중'}</b>${t.express ? ' <b class="exp">급행</b>' : ''} · ${esc(t.direction)}<br>현재 ${esc(t.station)} ${esc(t.status)}<br>${to}`
+        + `혼잡도 <b class="lv ${lv}">${esc(lv)}</b><br><small>열차 ${esc(t.trainNo)}</small>`;
       L.circleMarker(pos, {radius: t.toStation ? 10 : 8, color: t.express ? '#111' : '#fff', weight: t.express ? 3 : 2, fillColor: CROWD_COLOR[lv], fillOpacity:.92})
-        .bindPopup(`<b>${t.destination ? esc(t.destination) + '행' : '행선지 확인 중'}</b>${t.express ? ' <b class="exp">급행</b>' : ''} · ${esc(t.direction)}<br>현재 ${esc(t.station)} ${esc(t.status)}<br>${to}`
-          + `혼잡도 <b class="lv ${lv}">${esc(lv)}</b><br>`
-          + `<small>열차 ${esc(t.trainNo)}</small>`).addTo(trLayer);
+        .bindPopup(trainPopup(d, body), {className: 'tp-popup', minWidth: 230, maxWidth: 300, closeButton: false, autoPanPaddingTopLeft: [60, 70]}).addTo(trLayer);
       placed++;
     });
     $('msg').textContent = `${d.lineName} 열차 ${d.trains.length}대 중 ${placed}대 표시 · ${d.now} 갱신`
@@ -206,6 +302,20 @@ const expTag = type => type && type !== '일반' ? ` <b class="exp">${esc(type)}
 function etaText(c) {
   if (c.etaMinutes >= 1) return `약 ${c.etaMinutes}분 후 도착`;
   return c.stationsAway === 0 && /도착/.test(c.message || '') ? '도착' : '곧 도착';
+}
+// 같은 방향 열차들 중 가장 여유로운 열차 (혼잡도 %가 없으면 단계로 비교)
+const LEVEL_MID = {여유: 60, 보통: 105, 주의: 140, 혼잡: 170};
+const crowdRank = c => c.crowd.pct ?? LEVEL_MID[c.crowd.level] ?? 100;
+function pickBest(trains) {
+  if (trains.length < 2) return {};
+  const first = trains[0];
+  let best = first;
+  trains.forEach(c => { if (crowdRank(c) < crowdRank(best) - 4) best = c; });   // 4%p 이내 차이는 같은 것으로 본다
+  if (best !== first) {
+    return {train: best, text: `약 ${best.etaMinutes}분 뒤 열차가 가장 여유로워요 (${best.crowd.level}${best.crowd.pct != null ? ' · 평소 약 ' + best.crowd.pct + '%' : ''}). 지금 오는 열차는 ${first.crowd.level}이에요.`};
+  }
+  const worse = trains.slice(1).some(c => crowdRank(c) > crowdRank(first) + 4);
+  return worse ? {train: first, text: `지금 도착하는 열차가 가장 여유로워요 (${first.crowd.level}).`} : {};
 }
 function awayText(c) {   // 'n전 역(현재 역)'
   if (!c.stationsAway) return '';
@@ -226,8 +336,10 @@ async function loadList(name) {
       const h = el('h3'); h.textContent = ln.lineName; out.append(h);
       for (const g of ln.directions) {
         const h4 = el('h4'); h4.textContent = g.direction + (g.heading ? ' · ' + g.heading : ''); out.append(h4);
-        g.trains.forEach(c => out.append(el('div', 'card ' + c.crowd.level,
-          `<b>${c.destination ? esc(c.destination) + '행' : '행선지 확인 중'}</b>${expTag(c.type)} · ${esc(c.crowd.level)}<br>
+        const best = pickBest(g.trains);
+        if (best.text) out.append(el('div', 'recline', esc(best.text)));
+        g.trains.forEach(c => out.append(el('div', 'card ' + c.crowd.level + (c === best.train ? ' best' : ''),
+          `<b>${c.destination ? esc(c.destination) + '행' : '행선지 확인 중'}</b>${expTag(c.type)} · ${esc(c.crowd.level)}${c === best.train ? '<span class="rec">추천</span>' : ''}<br>
            <b>${etaText(c)}</b>${awayText(c)}`)));
         if (g.note) { const n = el('div', 'card'); n.innerHTML = '<small></small>'; n.firstChild.textContent = g.note; out.append(n); }
       }
@@ -242,11 +354,107 @@ async function loadList(name) {
   } catch (e) { out.textContent = '오류: ' + e.message; }
 }
 
-function showTab(isMap) {
-  $('map').hidden = !isMap; $('list').hidden = isMap;
-  $('tMap').classList.toggle('on', isMap); $('tList').classList.toggle('on', !isMap);
-  if (isMap) { map.invalidateSize(); refresh(); }
+// ---------- 시간대 탭: 하루 혼잡도 그래프 ----------
+const DAY_LABEL = {w: '평일', sa: '토요일', su: '일요일·공휴일'};
+const cv = {day: '', dir: '', exp: false, data: null};
+const binTime = i => { const m = 330 + 30 * i, h = Math.floor(m / 60) % 24; return String(h).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); };
+const levelOf = (p, L) => p <= L.relax ? '여유' : p <= L.ok ? '보통' : p < L.busy ? '주의' : '혼잡';
+
+async function loadCurve() {
+  const out = $('curve');
+  if (!cur.name || !cur.sid) { out.textContent = '내 역과 호선을 선택하면 시간대별 혼잡도를 볼 수 있습니다.'; return; }
+  out.textContent = '불러오는 중...';
+  try {
+    const r = await fetch(`/api/crowd?station=${encodeURIComponent(cur.name)}&line=${cur.sid}&day=${cv.day}`);
+    const d = await r.json(); if (!r.ok) throw new Error(d.detail);
+    if (d.station !== cur.name || d.line !== cur.sid) return;   // 기다리는 사이 역이 바뀌었으면 버린다
+    cv.data = d; cv.day = d.day;
+    renderCurve();
+  } catch (e) { out.textContent = '오류: ' + e.message; }
 }
-$('tMap').onclick = () => showTab(true);
-$('tList').onclick = () => showTab(false);
+
+function segButtons(items, isOn, onPick) {
+  const box = el('div', 'seg');
+  items.forEach(([key, label]) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = label; b.classList.toggle('on', isOn(key));
+    b.onclick = () => onPick(key);
+    box.append(b);
+  });
+  return box;
+}
+
+function renderCurve() {
+  const d = cv.data, out = $('curve'), L = d.levels;
+  out.textContent = '';
+  const h = el('h3'); h.textContent = `${cur.name} · ${LINES[cur.sid]} 시간대별 평소 혼잡도`; out.append(h);
+  if (!d.curves.length) {
+    out.append(el('p', null, '이 역·호선은 시간대별 혼잡도 통계가 없어 그래프를 제공하지 않습니다. (열차별 혼잡도는 시간대·요일 규칙으로 예상합니다.)'));
+    return;
+  }
+  const dirs = [...new Set(d.curves.map(c => c.direction))];
+  if (!dirs.includes(cv.dir)) cv.dir = dirs[0];
+  const hasExp = d.curves.some(c => c.direction === cv.dir && c.express);
+  if (!hasExp) cv.exp = false;
+  const curve = d.curves.find(c => c.direction === cv.dir && c.express === cv.exp) || d.curves[0];
+
+  out.append(segButtons(Object.entries(DAY_LABEL), k => k === d.day, k => { cv.day = k; loadCurve(); }));
+  out.append(segButtons(dirs.map(x => [x, x]), k => k === cv.dir, k => { cv.dir = k; renderCurve(); }));
+  if (hasExp) out.append(segButtons([[false, '일반'], [true, '급행']], k => k === cv.exp, k => { cv.exp = k; renderCurve(); }));
+
+  const pct = curve.pct, scale = Math.max(100, Math.max(...pct) * 1.2);   // 낮은 역은 그래프가 너무 납작해지지 않게 눈금 조절
+  const chart = el('div', 'chart');
+  [[L.relax, `${L.relax}%`], [L.busy, `${L.busy}%`]].filter(([v]) => v < scale).forEach(([v, t]) => {
+    const g = el('div', 'guide'); g.style.setProperty('--y', (v / scale * 100) + '%');
+    const sp = document.createElement('span'); sp.textContent = t; g.append(sp); chart.append(g);
+  });
+  const isToday = d.day === d.today;
+  pct.forEach((p, i) => {
+    const col = el('div', 'col' + (isToday && i === d.bin ? ' now' : ''));
+    col.title = `${binTime(i)}~  평소 약 ${p}% (${levelOf(p, L)})`;
+    const bar = document.createElement('i'); bar.className = levelOf(p, L);
+    bar.style.setProperty('--h', Math.min(100, p / scale * 100) + '%');
+    col.append(bar); chart.append(col);
+  });
+  out.append(chart);
+  const axis = el('div', 'axis');
+  for (let hh = 6; hh <= 21; hh += 3) {
+    const sp = document.createElement('span'); sp.textContent = hh + '시';
+    sp.style.left = (((hh * 60 - 330) / 30 + 0.5) / 39 * 100) + '%'; axis.append(sp);
+  }
+  out.append(axis);
+
+  // 한눈에 보는 요약
+  const served = pct.map((p, i) => [p, i]).filter(([p]) => p > 0);
+  const lo = served.reduce((a, b) => b[0] < a[0] ? b : a), hi = served.reduce((a, b) => b[0] > a[0] ? b : a);
+  const lines = [];
+  if (isToday) {
+    const now = pct[d.bin];
+    lines.push(`지금(${d.now}) 평소 약 <b>${now}%</b> · <b class="lv ${levelOf(now, L)}">${levelOf(now, L)}</b>`);
+    if (now > L.relax) {
+      const j = pct.findIndex((p, i) => i > d.bin && p <= L.relax && p > 0);
+      if (j > 0) lines.push(`<b>${binTime(j)}</b> 이후에는 여유로워져요 (약 ${pct[j]}%)`);
+    } else {
+      const j = pct.findIndex((p, i) => i > d.bin && p > L.relax);
+      if (j > 0) lines.push(`<b>${binTime(j)}</b>부터는 붐비기 시작해요 (약 ${pct[j]}%)`);
+    }
+  }
+  lines.push(`가장 한산한 시간 <b>${binTime(lo[1])}</b> (약 ${lo[0]}%) · 가장 붐비는 시간 <b>${binTime(hi[1])}</b> (약 ${hi[0]}%)`);
+  out.append(el('div', 'insight', lines.join('<br>')));
+  out.append(el('small', null, curve.source === 'stat'
+    ? '<br>서울교통공사·서울시메트로9호선의 역별 30분 단위 평균 혼잡도 통계입니다. (100% = 정원, 실시간 값이 아님)'
+    : '<br>이 구간은 역별 통계가 없어 코레일 노선 첨두 혼잡도와 시간대 패턴으로 추정한 값입니다.'));
+}
+
+function showTab(which) {   // 'map' | 'list' | 'curve'
+  $('map').hidden = which !== 'map'; $('list').hidden = which !== 'list'; $('curve').hidden = which !== 'curve';
+  $('tMap').classList.toggle('on', which === 'map');
+  $('tList').classList.toggle('on', which === 'list');
+  $('tCurve').classList.toggle('on', which === 'curve');
+  if (which === 'map') { map.invalidateSize(); refresh(); }
+  if (which === 'curve') loadCurve();
+}
+$('tMap').onclick = () => showTab('map');
+$('tList').onclick = () => showTab('list');
+$('tCurve').onclick = () => showTab('curve');
 </script></body></html>

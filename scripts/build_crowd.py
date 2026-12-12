@@ -97,13 +97,14 @@ for ws in wb:
     hdr = [c.value for c in ws[2]]
     idx = {j: bin_of(h) for j, h in enumerate(hdr) if j and h}
     for row in ws.iter_rows(min_row=3, values_only=True):
-        if not row[0] or row[0] not in by_line["1009"]:
+        nm9 = match("1009", row[0]) if row[0] else None
+        if not nm9:
             continue
         vals = [0] * NB
         for j, b in idx.items():
             if 0 <= b < NB and row[j] is not None:
                 vals[b] = round(row[j])
-        key = f"1009|{row[0]}|{d}" + ("|급행" if kind == "급행" else "")
+        key = f"1009|{nm9}|{d}" + ("|급행" if kind == "급행" else "")
         for dt in (("w",) if day == "평일" else ("sa", "su")):
             S.setdefault(key, {})[dt] = vals
 

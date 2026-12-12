@@ -13,6 +13,9 @@ EXCLUDE = {"광명", "서동탄", "춘천"}
 # API 표기 -> 화면 표기. api/index.py 의 DISPLAY_NAMES 와 같게 유지하세요.
 RENAME = {"세종왕릉": "세종대왕릉"}
 
+# 같은 역인데 호선마다 API 표기가 다른 경우: 화면에서는 한 역으로 합친다. (api/index.py 의 ALT_API 와 짝)
+MERGE = {"올림픽공원": "올림픽공원(한국체대)"}   # 9호선 표기 -> 5호선 표기
+
 # 공식 엑셀에 빠져 있는 역 (4호선 진접선 등). 빠진 역을 발견하면 여기에 추가: {"역명": ["호선ID"]}
 EXTRA = {"별내별가람": ["1004"], "오남": ["1004"], "진접": ["1004"]}
 
@@ -22,6 +25,7 @@ df = pd.read_excel(src, dtype=str)
 lines, stations = {}, {}
 for _, r in df.iterrows():
     name = RENAME.get(r["STATN_NM"].strip(), r["STATN_NM"].strip())
+    name = MERGE.get(name, name)
     if r["STATN_NM"].strip() in EXCLUDE:
         continue
     sid = r["SUBWAY_ID"].strip()

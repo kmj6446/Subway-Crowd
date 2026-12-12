@@ -41,6 +41,8 @@ LINE_NAMES = {
 # API가 쓰는 이름 -> 화면에 보여줄 이름 (API 쪽 표기가 실제 역명과 다른 경우)
 DISPLAY_NAMES = {"세종왕릉": "세종대왕릉"}
 API_NAMES = {v: k for k, v in DISPLAY_NAMES.items()}
+# 같은 역인데 호선마다 API 역명이 다른 경우: 화면 이름 -> 함께 조회할 다른 API 이름 (scripts/build_stations.py 의 MERGE 와 짝)
+ALT_API = {"올림픽공원(한국체대)": ["올림픽공원"]}   # 5호선 '올림픽공원(한국체대)' + 9호선 '올림픽공원'
 
 
 def api_station(name: str) -> str:
@@ -109,6 +111,17 @@ def fetch_arrivals(station: str) -> list[dict]:
         raise HTTPException(502, f"서울시 API 오류: {code} {err.get('message', '')}")
 
     _cache[station] = (now, rows)
+    return rows
+
+
+def fetch_station(name: str) -> list[dict]:
+    """화면용 역 이름의 도착 행. 호선마다 API 역명이 다르면 합쳐서 돌려준다."""
+    rows, seen = [], set()
+    for n in [api_station(name), *ALT_API.get(name, [])]:
+        for r in fetch_arrivals(n):
+            key = (r.get("subwayId"), r.get("updnLine"), r.get("btrainNo"), r.get("arvlMsg2"), r.get("recptnDt"))
+            if key not in seen:       # 두 이름 조회에 같은 행이 섞여 와도 한 번만
+                seen.add(key); rows.append(r)
     return rows
 
 
@@ -231,6 +244,14 @@ except Exception:      # 파일이 없으면 규칙 기반으로만 동작
     CROWD = None
 
 
+_strip = lambda n: re.sub(r"\(.*?\)", "", n or "").strip()
+CROWD_ALIAS: dict[tuple[str, str], str] = {}
+if CROWD:
+    for _k in list(CROWD["s"]) + list(CROWD["k"]):
+        _p = _k.split("|")
+        CROWD_ALIAS.setdefault((_p[0], _strip(_p[1])), _p[1])
+
+
 def day_type(t: datetime) -> str:
     if t.strftime("%Y-%m-%d") in HOLIDAYS or t.weekday() == 6:
         return "su"
@@ -248,6 +269,7 @@ def crowd_pct(line: str | None, station: str | None, direction: str, express: bo
     """(평소 혼잡도 %, 출처) 또는 None. 출처: stat(역별 통계) / korail(노선 첨두 추정)."""
     if not (CROWD and line and station):
         return None
+    station = CROWD_ALIAS.get((line, _strip(station)), station)
     dt, b = day_type(when), time_bin(when)
     base = f"{line}|{station}|{direction}"
     if express:
@@ -307,6 +329,41 @@ def health():
     return {"ok": True, "key_set": bool(API_KEY), "crowd_stats": bool(CROWD)}
 
 
+def day_curve(line: str, station: str, direction: str, express: bool, dt: str) -> tuple[list[int], str] | None:
+    """하루(05:30~24:30, 30분 단위 39칸) 평소 혼잡도 곡선과 출처."""
+    station = CROWD_ALIAS.get((line, _strip(station)), station)
+    base = f"{line}|{station}|{direction}"
+    if express:
+        v = (CROWD["s"].get(base + "|급행") or {}).get(dt)
+        return (v, "stat") if v and any(v) else None
+    v = (CROWD["s"].get(base) or {}).get(dt)
+    if v:
+        return v, "stat"
+    peak = CROWD["k"].get(f"{line}|{station}")
+    curve = CROWD["profile"].get(dt, {}).get(direction)
+    if peak and curve:
+        return [round(peak * c) for c in curve], "korail"
+    return None
+
+
+@router.get("/crowd")
+def crowd(station: str = Query(...), line: str = Query(...), day: str | None = Query(None, description="w/sa/su (없으면 오늘)")):
+    """역·호선의 시간대별 평소 혼잡도 곡선 (방향별, 9호선은 급행 포함)."""
+    if not CROWD:
+        raise HTTPException(503, "혼잡도 통계 파일이 없습니다.")
+    now = datetime.now(KST)
+    dt = day if day in ("w", "sa", "su") else day_type(now)
+    curves = []
+    for d in ("상행", "하행", "내선", "외선"):
+        for exp in (False, True):
+            got = day_curve(line, station, d, exp, dt)
+            if got:
+                curves.append({"direction": d, "express": exp, "pct": got[0], "source": got[1]})
+    return {"station": station, "line": line, "day": dt, "today": day_type(now), "bin": time_bin(now),
+            "now": now.strftime("%H:%M"), "levels": {"relax": LEVEL_RELAX, "ok": LEVEL_OK, "busy": LEVEL_BUSY},
+            "curves": curves}
+
+
 @router.get("/arrivals")
 def arrivals(
     station: str = Query(..., description="역 이름 (예: 의왕)"),
@@ -315,7 +372,7 @@ def arrivals(
     limit: int = Query(3, ge=1, le=5),
 ):
     items = [
-        i for i in fetch_arrivals(api_station(station))
+        i for i in fetch_station(station)
         if i.get("subwayId") in LINE_NAMES and (line is None or i["subwayId"] == line)
     ]
     now = datetime.now(KST)
@@ -483,7 +540,7 @@ def linecheck():
 @router.get("/debug")
 def debug(station: str = Query(...), line: str | None = Query(None, description="호선 ID (예: 1008)")):
     """원본 응답 행과 표시/제외 사유, 시간 계산 과정을 보여주는 점검용 (제출 전 삭제해도 됨)."""
-    rows = fetch_arrivals(api_station(station))
+    rows = fetch_station(station)
     now = datetime.now(KST)
     reasons = {"departed": "제외: 이미 출발한 열차", "no_time": "제외: 도착 시간 정보 없음",
                "passed": "제외: 시차 보정 후 이미 지나감(데이터가 오래됨)"}
