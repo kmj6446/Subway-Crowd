@@ -319,7 +319,10 @@ async function loadList(name) {
     out.innerHTML = '';
     if (!d.lines.length) { out.textContent = '현재 조회되는 열차가 없습니다. (운행 종료 또는 미지원 역)'; return; }
     for (const ln of d.lines) {
-      const h = el('h3'); h.textContent = ln.lineName; out.append(h);
+      const h = el('h3'), pill = el('span', 'lpill'); pill.textContent = ln.lineName;
+      const lc = ROUTES.colors[ln.subwayId] || '#555';
+      pill.style.setProperty('--lc', lc); pill.style.setProperty('--lt', textOn(lc));
+      h.append(pill); out.append(h);
       for (const g of ln.directions) {
         const h4 = el('h4'); h4.textContent = g.direction + (g.heading ? ' · ' + g.heading : ''); out.append(h4);
         g.trains.forEach(c => out.append(el('div', 'card ' + c.crowd.level,
@@ -398,6 +401,7 @@ function renderCurve() {
     col.title = `${binTime(i)}~  평소 약 ${p}% (${levelOf(p, L)})`;
     const bar = document.createElement('i'); bar.className = levelOf(p, L);
     bar.style.setProperty('--h', Math.min(100, p / scale * 100) + '%');
+    bar.style.setProperty('--i', i);
     col.append(bar); chart.append(col);
   });
   out.append(chart);

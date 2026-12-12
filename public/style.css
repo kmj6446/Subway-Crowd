@@ -197,7 +197,15 @@ select:focus-visible {
   padding: 0 12px 16px;
   overflow: auto;
 }
-#list h3 { margin: 14px 0 2px; }
+#list h3 { margin: 16px 0 2px; }
+.lpill {
+  display: inline-block;
+  padding: 2px 14px;
+  border-radius: 999px;
+  background: var(--lc, #555);
+  color: var(--lt, #fff);
+  font-size: 17px;
+}
 #list h4 { margin: 8px 0 0; color: var(--sub); }
 #list small, #curve small { color: var(--sub); }
 
@@ -209,6 +217,8 @@ select:focus-visible {
   border-radius: 10px;
   background: var(--card);
 }
+.card { transition: background-color .25s ease, box-shadow .25s ease; }
+.card:hover { background: var(--soft); box-shadow: 0 2px 10px rgba(0, 0, 0, .12); }
 .card.여유 { border-left: 6px solid var(--ok); }
 .card.보통 { border-left: 6px solid var(--mid); }
 .card.주의 { border-left: 6px solid var(--warn); }
@@ -247,6 +257,9 @@ select:focus-visible {
   min-height: 2px;
   border-radius: 3px 3px 0 0;
 }
+/* 시간대 탭을 열면 막대가 아래에서 위로 차례로 솟아오른다 */
+.col i { transform-origin: bottom; animation: grow .7s cubic-bezier(.2, .8, .2, 1) both; animation-delay: calc(var(--i, 0) * 14ms); }
+@keyframes grow { from { transform: scaleY(0); } to { transform: scaleY(1); } }
 .col i.여유 { background: var(--ok); }
 .col i.보통 { background: var(--mid); }
 .col i.주의 { background: var(--warn); }
@@ -315,4 +328,9 @@ select:focus-visible {
   .brand p { font-size: 14px; }
   #list, #curve { max-width: none; }
   .chart { height: 150px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .col i { animation: none; }
+  .card { transition: none; }
 }
