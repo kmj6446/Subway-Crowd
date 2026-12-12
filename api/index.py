@@ -1,8 +1,9 @@
 """지하철 예상 혼잡도 API (FastAPI) - 코레일 + 서울교통공사, Vercel 배포용"""
+import json
 import os
 import re
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote, urlencode
 from zoneinfo import ZoneInfo
@@ -218,10 +219,55 @@ def minutes_ago(recptn_dt: str) -> int | None:
 
 
 # ---------- 규칙 기반 혼잡도 ----------
-def crowd_level(item: dict, direction: str, gap_min: float, now: datetime) -> dict:
+# ---------- 혼잡도 ----------
+# 1순위: 서울교통공사/9호선 역별·시간대별 평균 혼잡도(통계)  2순위: 코레일 노선 첨두값 x 시간대 곡선  3순위: 규칙 기반
+# 승객 안내용 혼잡도(%) 기준: 80 이하 여유 / 130 이하 보통 / 150 미만 주의 / 150 이상 혼잡
+LEVEL_RELAX, LEVEL_OK, LEVEL_BUSY = 80, 130, 150
+HOLIDAYS = {"2026-12-25", "2027-01-01"}   # 평일이지만 휴일 통계를 쓸 날 (필요하면 추가)
+
+try:
+    CROWD = json.loads((Path(__file__).parent / "crowd_stats.json").read_text(encoding="utf-8"))
+except Exception:      # 파일이 없으면 규칙 기반으로만 동작
+    CROWD = None
+
+
+def day_type(t: datetime) -> str:
+    if t.strftime("%Y-%m-%d") in HOLIDAYS or t.weekday() == 6:
+        return "su"
+    return "sa" if t.weekday() == 5 else "w"
+
+
+def time_bin(t: datetime) -> int:
+    m = t.hour * 60 + t.minute
+    if m < 330:           # 00:00~05:29 는 전날 심야로 본다
+        m += 1440
+    return min(38, (m - 330) // 30)
+
+
+def crowd_pct(line: str | None, station: str | None, direction: str, express: bool, when: datetime):
+    """(평소 혼잡도 %, 출처) 또는 None. 출처: stat(역별 통계) / korail(노선 첨두 추정)."""
+    if not (CROWD and line and station):
+        return None
+    dt, b = day_type(when), time_bin(when)
+    base = f"{line}|{station}|{direction}"
+    if express:
+        v = (CROWD["s"].get(base + "|급행") or {}).get(dt)
+        if v and v[b] > 0:
+            return v[b], "stat"
+    v = (CROWD["s"].get(base) or {}).get(dt)
+    if v:
+        return v[b], "stat"
+    peak = CROWD["k"].get(f"{line}|{station}")
+    curve = CROWD["profile"].get(dt, {}).get(direction)
+    if peak and curve:
+        return round(peak * curve[b]), "korail"
+    return None
+
+
+def rule_level(item: dict, direction: str, gap_min: float, now: datetime) -> dict:
+    """통계가 없는 구간용 단순 규칙 (시간대/요일/급행/배차 간격)."""
     score, reasons = 0, []
     h, weekend = now.hour, now.weekday() >= 5
-
     if weekend:
         score -= 1; reasons.append("주말 (-1)")
     else:
@@ -233,20 +279,32 @@ def crowd_level(item: dict, direction: str, gap_min: float, now: datetime) -> di
             score += 1; reasons.append("출근 시간 상행 (+1)")
         if evening and direction == "하행":
             score += 1; reasons.append("퇴근 시간 하행 (+1)")
-
     if item.get("btrainSttus") in ("급행", "특급", "ITX"):
         score += 1; reasons.append("급행 (+1)")
     if gap_min >= BIG_GAP_MIN:
         score += 1; reasons.append(f"앞 열차와 간격 큼 (약 {round(gap_min)}분, +1)")
+    level = "여유" if score <= 0 else "보통" if score <= 2 else "주의" if score == 3 else "혼잡"
+    return {"level": level, "score": score, "reasons": reasons, "source": "rule", "pct": None}
 
-    level = "여유" if score <= 0 else "보통" if score <= 2 else "혼잡"
-    return {"level": level, "score": score, "reasons": reasons}
+
+def crowd_level(item: dict, direction: str, gap_min: float, now: datetime,
+                line: str | None = None, station: str | None = None, eta_min: float = 0) -> dict:
+    express = item.get("btrainSttus") in ("급행", "특급", "ITX")
+    got = crowd_pct(line, station, direction, express, now + timedelta(minutes=eta_min))
+    if got is None:
+        return rule_level(item, direction, gap_min, now)
+    pct, src = got
+    level = ("여유" if pct <= LEVEL_RELAX else "보통" if pct <= LEVEL_OK
+             else "주의" if pct < LEVEL_BUSY else "혼잡")
+    label = "통계" if src == "stat" else "노선 첨두 기반 추정"
+    return {"level": level, "score": None, "pct": pct, "source": src,
+            "reasons": [f"평소 약 {pct}% ({label})"]}
 
 
 # ---------- 엔드포인트 ----------
 @router.get("/health")
 def health():
-    return {"ok": True, "key_set": bool(API_KEY)}
+    return {"ok": True, "key_set": bool(API_KEY), "crowd_stats": bool(CROWD)}
 
 
 @router.get("/arrivals")
@@ -294,7 +352,7 @@ def arrivals(
                     "etaMinutes": round(mins),  # recptnDt 시차 보정 후
                     "etaIsEstimate": is_est,
                     "updatedMinAgo": minutes_ago(i.get("recptnDt", "")),
-                    "crowd": crowd_level(i, d, gap, now),
+                    "crowd": crowd_level(i, d, gap, now, line=sid, station=pretty(i.get("statnNm")), eta_min=mins),
                 })
 
             note = None
@@ -320,7 +378,7 @@ def arrivals(
     return {
         "station": station,
         "now": now.strftime("%Y-%m-%d %H:%M:%S"),
-        "note": "혼잡도는 규칙 기반 예상치입니다. 코레일 구간 도착 시간은 정거장 수 기반 추정치입니다.",
+        "note": "혼잡도는 역·시간대별 평균 통계(서울교통공사·9호선) 또는 노선 첨두값 기반 예상치이며, 통계가 없는 구간은 시간대 규칙으로 계산합니다. 코레일 구간 도착 시간은 정거장 수 기반 추정치입니다.",
         "lines": lines,
     }
 
@@ -386,7 +444,8 @@ def positions(
         d = ("내선", "외선") if line == "1002" else ("상행", "하행")
         direction = d[0] if str(i.get("updnLine")) == "0" else d[1]
         express = str(i.get("directAt")) in ("1", "7")
-        base = crowd_level({"btrainSttus": "급행" if express else "일반"}, direction, 0, now)
+        base = crowd_level({"btrainSttus": "급행" if express else "일반"}, direction, 0, now,
+                           line=line, station=pretty(i.get("statnNm")))
         a = arr.get(no)
         trains.append({
             "trainNo": no,

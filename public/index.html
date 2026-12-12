@@ -12,7 +12,7 @@
   <button id="go" type="button">조회</button>
   <span class="tabs"><button id="tMap" type="button" class="on">지도</button><button id="tList" type="button">목록</button></span>
   <span class="legend">
-    <span><i class="dot ok"></i>여유</span><span><i class="dot mid"></i>보통</span><span><i class="dot bad"></i>혼잡</span>
+    <span><i class="dot ok"></i>여유</span><span><i class="dot mid"></i>보통</span><span><i class="dot warn"></i>주의</span><span><i class="dot bad"></i>혼잡</span>
     <span>굵은 테두리=급행</span>
   </span>
 </header>
@@ -24,7 +24,7 @@
 <script>
 const $ = id => document.getElementById(id);
 const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const CROWD_COLOR = {여유:'#2e9e5b', 보통:'#e0a800', 혼잡:'#d33'};
+const CROWD_COLOR = {여유:'#2e9e5b', 보통:'#e6b800', 주의:'#f0700f', 혼잡:'#d32f2f'};
 const SEOUL = [37.5, 127.0];
 // 역 이름 비교용: 괄호·공백 제거, '서울역' -> '서울'
 const norm = n => { n = n.replace(/\(.*?\)/g, '').replace(/\s/g, ''); return n.length > 2 && n.endsWith('역') ? n.slice(0, -1) : n; };
@@ -187,10 +187,9 @@ async function refresh() {
       const to = !d.station ? ''
         : t.toStation ? `<b>${esc(d.station)}까지 약 ${t.toStation.etaMinutes}분</b><br>`
         : `<small>${esc(d.station)} 도착 예정 정보 없음 (내 역으로 오지 않는 열차이거나, 서울시가 아직 제공하지 않는 열차)</small><br>`;
-      const note = d.station && !t.crowdFull ? ' · 내 역 기준 간격은 반영 전' : '';
       L.circleMarker(pos, {radius: t.toStation ? 10 : 8, color: t.express ? '#111' : '#fff', weight: t.express ? 3 : 2, fillColor: CROWD_COLOR[lv], fillOpacity:.92})
         .bindPopup(`<b>${t.destination ? esc(t.destination) + '행' : '행선지 확인 중'}</b>${t.express ? ' <b class="exp">급행</b>' : ''} · ${esc(t.direction)}<br>현재 ${esc(t.station)} ${esc(t.status)}<br>${to}`
-          + `혼잡도 <b>${esc(lv)}</b><br><small>${esc(t.crowd.reasons.join(', ') || '가산 요인 없음')}${note}</small><br>`
+          + `혼잡도 <b class="lv ${lv}">${esc(lv)}</b><br>`
           + `<small>열차 ${esc(t.trainNo)}</small>`).addTo(trLayer);
       placed++;
     });
@@ -211,7 +210,7 @@ function etaText(c) {
 function awayText(c) {   // 'n전 역(현재 역)'
   if (!c.stationsAway) return '';
   const m = /\(([^)]+)\)\s*$/.exec(c.message || '');
-  return `<br>${c.stationsAway}전 역${m ? '(' + esc(m[1]) + ')' : ''}`;
+  return `<br><small>${c.stationsAway}전 역${m ? '(' + esc(m[1]) + ')' : ''}</small>`;
 }
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
 async function loadList(name) {
@@ -229,7 +228,7 @@ async function loadList(name) {
         const h4 = el('h4'); h4.textContent = g.direction + (g.heading ? ' · ' + g.heading : ''); out.append(h4);
         g.trains.forEach(c => out.append(el('div', 'card ' + c.crowd.level,
           `<b>${c.destination ? esc(c.destination) + '행' : '행선지 확인 중'}</b>${expTag(c.type)} · ${esc(c.crowd.level)}<br>
-           <b>${etaText(c)}</b><br><small>${esc(c.crowd.reasons.join(', ') || '가산 요인 없음')}${awayText(c)}</small>`)));
+           <b>${etaText(c)}</b>${awayText(c)}`)));
         if (g.note) { const n = el('div', 'card'); n.innerHTML = '<small></small>'; n.firstChild.textContent = g.note; out.append(n); }
       }
     }

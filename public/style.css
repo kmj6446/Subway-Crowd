@@ -8,8 +8,9 @@
   --focus: #1a6fd4;
   /* 혼잡도 색 (지도 마커 색은 index.html 의 CROWD_COLOR 와 같게 유지) */
   --ok: #2e9e5b;
-  --mid: #e0a800;
-  --bad: #d33;
+  --mid: #e6b800;
+  --warn: #f0700f;
+  --bad: #d32f2f;
 }
 
 * { box-sizing: border-box; }
@@ -98,6 +99,7 @@ select:focus-visible {
 }
 .dot.ok  { background: var(--ok); }
 .dot.mid { background: var(--mid); }
+.dot.warn { background: var(--warn); }
 .dot.bad { background: var(--bad); }
 
 /* ---------- 안내 영역 ---------- */
@@ -150,6 +152,11 @@ select:focus-visible {
 }
 .card.여유 { border-left: 6px solid var(--ok); }
 .card.보통 { border-left: 6px solid var(--mid); }
+.card.주의 { border-left: 6px solid var(--warn); }
 .card.혼잡 { border-left: 6px solid var(--bad); }
 
 .exp { color: #d32f2f; font-weight: 700; }
+.lv.여유 { color: var(--ok); }
+.lv.보통 { color: var(--mid); }
+.lv.주의 { color: var(--warn); }
+.lv.혼잡 { color: var(--bad); }
