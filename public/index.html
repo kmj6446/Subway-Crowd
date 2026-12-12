@@ -186,7 +186,7 @@ async function refresh() {
       const lv = t.crowd.level;
       const to = !d.station ? ''
         : t.toStation ? `<b>${esc(d.station)}까지 약 ${t.toStation.etaMinutes}분</b>${t.toStation.etaIsEstimate ? ' <small>(정거장 수 기반 추정)</small>' : ''}<br>`
-        : `<small>${esc(d.station)}에 30분 안에 도착하지 않는 열차입니다</small><br>`;
+        : `<small>${esc(d.station)} 도착 예정 정보 없음 (내 역으로 오지 않는 열차이거나, 서울시가 아직 제공하지 않는 열차)</small><br>`;
       const note = d.station && !t.crowdFull ? ' · 내 역 기준 간격은 반영 전' : '';
       L.circleMarker(pos, {radius: t.toStation ? 10 : 8, color: t.express ? '#111' : '#fff', weight: t.express ? 3 : 2, fillColor: CROWD_COLOR[lv], fillOpacity:.92})
         .bindPopup(`<b>${t.destination ? esc(t.destination) + '행' : '행선지 확인 중'}</b>${t.express ? ' (급행)' : ''} · ${esc(t.direction)}<br>현재 ${esc(t.station)} ${esc(t.status)}<br>${to}`

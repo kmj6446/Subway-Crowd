@@ -113,13 +113,17 @@ def fetch_arrivals(station: str) -> list[dict]:
 
 # ---------- 도착 정보 파싱 ----------
 def stations_away(item: dict) -> int | None:
+    """몇 정거장 전인지. 문구('[N]번째 전역')가 코드(arvlCd)보다 믿을 만하다.
+    (8호선은 arvlCd=1 인데 문구는 '[3]번째 전역'인 행이 온다: 코드는 열차 자신의 상태를 가리킴)"""
+    m = re.search(r"\[(\d+)\]번째", item.get("arvlMsg2") or "")
+    if m:
+        return int(m.group(1))
     cd = item.get("arvlCd")
     if cd in ("0", "1"):
         return 0
     if cd in ("3", "4", "5"):
         return 1
-    m = re.search(r"\[(\d+)\]번째", item.get("arvlMsg2", ""))
-    return int(m.group(1)) if m else None
+    return None
 
 
 def elapsed_min(recptn_dt: str, now: datetime) -> float:
@@ -131,32 +135,60 @@ def elapsed_min(recptn_dt: str, now: datetime) -> float:
         return 0.0
 
 
-def estimate(item: dict, now: datetime):
-    """(보정된 남은 분, 정거장 수, 추정치 여부) 또는 None(이미 출발/정보 없음).
+def msg_minutes(msg: str | None) -> float | None:
+    """도착 문구에서 남은 시간(분) 추출: '곧 도착', '4분 후', '3분 20초 후'. 없으면 None."""
+    if not msg:
+        return None
+    if "곧 도착" in msg:
+        return 0.5
+    if "후" not in msg:
+        return None
+    m, sec = re.search(r"(\d+)\s*분", msg), re.search(r"(\d+)\s*초", msg)
+    if not (m or sec):
+        return None
+    return (int(m.group(1)) if m else 0) + (int(sec.group(1)) / 60 if sec else 0)
 
+
+def analyze(item: dict, now: datetime) -> dict:
+    """도착정보 한 행을 해석한다.
+
+    status: ok(표시 가능) / departed(이미 출발) / no_time(시간 정보 없음) / passed(시차 보정 후 지나감)
     API 안내: recptnDt와 현재 시각의 차이만큼 열차가 더 진행한 것으로 보정해야 함.
     """
     cd = item.get("arvlCd")
     n = stations_away(item)
-    if cd == "2":              # 출발 (이미 떠남)
-        return None
+    has_n = bool(re.search(r"\[\d+\]번째", item.get("arvlMsg2") or ""))   # 문구가 '몇 번째 전역'을 직접 알려줌
+    r = {"n": n, "is_est": False, "base": None, "remaining": None,
+         "elapsed": elapsed_min(item.get("recptnDt", ""), now)}
+    if cd == "2" and not has_n:   # 출발 (이미 떠남)
+        r["status"] = "departed"; return r
     try:
         sec = int(item.get("barvlDt") or 0)
     except ValueError:
         sec = 0
-    if cd in ("0", "1"):       # 진입/도착
-        base, is_est = 0.0, False
+    text_min = msg_minutes(item.get("arvlMsg2"))
+    if cd in ("0", "1") and not has_n:   # 진입/도착
+        base = 0.0
     elif sec > 0:              # 남은 초를 주는 구간: 실측값
-        base, is_est = sec / 60, False
-    elif n is not None:        # 남은 초가 없는 구간: 정거장 수로 추정
-        base, is_est = n * MIN_PER_STATION, True
+        base = sec / 60
+    elif text_min is not None: # 초 값은 없지만 문구에 시간이 있는 경우
+        base = text_min
+    elif n is not None:        # 남은 시간이 없는 구간: 정거장 수로 추정
+        base, r["is_est"] = n * MIN_PER_STATION, True
     else:
-        return None
+        r["status"] = "no_time"; return r
+    r["base"] = base
+    r["remaining"] = base - r["elapsed"]
+    r["status"] = "passed" if r["remaining"] < -STALE_MARGIN_MIN else "ok"
+    return r
 
-    remaining = base - elapsed_min(item.get("recptnDt", ""), now)
-    if remaining < -STALE_MARGIN_MIN:   # 이미 지나간 열차
+
+def estimate(item: dict, now: datetime):
+    """(보정된 남은 분, 정거장 수, 추정치 여부) 또는 None(표시할 수 없는 열차)."""
+    r = analyze(item, now)
+    if r["status"] != "ok":
         return None
-    return max(0.0, remaining), n, is_est
+    return max(0.0, r["remaining"]), r["n"], r["is_est"]
 
 
 def destination(item: dict) -> str | None:
@@ -266,12 +298,21 @@ def arrivals(
                 })
 
             note = None
-            if not cards:  # 종착역 등: 이미 출발한 열차 정보만 오는 경우
-                departed = [elapsed_min(i.get("recptnDt", ""), now) for i in rows if i.get("arvlCd") == "2"]
-                if departed:
+            if not cards:  # 표시할 열차가 없을 때는 이유와 실제 받은 문구를 함께 보여준다
+                an = [(analyze(i, now), i) for i in rows]
+                far = [a["remaining"] for a, _ in an if a["status"] == "ok"]
+                passed = sorted((a["elapsed"], i.get("arvlMsg2") or "") for a, i in an if a["status"] == "passed")
+                departed = [a["elapsed"] for a, _ in an if a["status"] == "departed"]
+                no_time = [i.get("arvlMsg2") or "" for a, i in an if a["status"] == "no_time"]
+                if far:
+                    note = f"{MAX_ETA_MIN}분 안에 도착하는 열차가 없습니다. 가장 가까운 열차는 약 {round(min(far))}분 뒤에 옵니다."
+                elif passed:
+                    note = (f"서울시 도착 정보가 약 {round(passed[0][0])}분 전 데이터입니다 (받은 문구: \"{passed[0][1]}\"). "
+                            "시차 보정 후 이미 지나간 열차로 판단해 표시하지 않았습니다. 잠시 후 다시 확인해 주세요.")
+                elif departed:
                     note = f"다음 열차 정보가 제공되지 않습니다. 확인된 가장 최근 열차는 약 {round(min(departed))}분 전 출발했습니다."
                 else:
-                    note = f"{MAX_ETA_MIN}분 안에 도착하는 열차 정보가 없습니다."
+                    note = f"도착 시간을 알 수 없는 열차만 조회됩니다. (받은 문구: \"{no_time[0] if no_time else ''}\")"
             dirs.append({"direction": d, "heading": pretty(head) or None, "trains": cards, "note": note})
         if dirs:
             lines.append({"subwayId": sid, "lineName": LINE_NAMES[sid], "directions": dirs})
@@ -381,27 +422,36 @@ def linecheck():
 
 
 @router.get("/debug")
-def debug(station: str = Query(...)):
-    """원본 응답 행과 표시/제외 여부를 보여주는 점검용 (제출 전 삭제해도 됨)."""
+def debug(station: str = Query(...), line: str | None = Query(None, description="호선 ID (예: 1008)")):
+    """원본 응답 행과 표시/제외 사유, 시간 계산 과정을 보여주는 점검용 (제출 전 삭제해도 됨)."""
     rows = fetch_arrivals(api_station(station))
     now = datetime.now(KST)
+    reasons = {"departed": "제외: 이미 출발한 열차", "no_time": "제외: 도착 시간 정보 없음",
+               "passed": "제외: 시차 보정 후 이미 지나감(데이터가 오래됨)"}
     out = []
     for i in rows:
         sid = i.get("subwayId")
-        if sid not in LINE_NAMES:
+        if line and sid != line:
+            continue
+        r = analyze(i, now) if sid in LINE_NAMES else None
+        if r is None:
             status = "제외: 미지원 호선"
-        elif estimate(i, now):
-            status = "표시 대상"
+        elif r["status"] != "ok":
+            status = reasons[r["status"]]
+        elif r["remaining"] > MAX_ETA_MIN:
+            status = f"제외: {MAX_ETA_MIN}분 초과"
         else:
-            status = "제외: 이미 출발했거나 시간 정보 없음/시차 보정 후 지나감"
+            status = "표시 대상"
+        rd = lambda v: None if v is None else round(v, 1)
         out.append({
             "line": LINE_NAMES.get(sid, sid), "updnLine": i.get("updnLine"),
             "trainLineNm": i.get("trainLineNm"), "bstatnNm": i.get("bstatnNm"),
             "type": i.get("btrainSttus"), "arvlCd": i.get("arvlCd"),
-            "arvlMsg2": i.get("arvlMsg2"), "barvlDt": i.get("barvlDt"),
-            "recptnDt": i.get("recptnDt"), "status": status,
+            "arvlMsg2": i.get("arvlMsg2"), "barvlDt": i.get("barvlDt"), "recptnDt": i.get("recptnDt"),
+            "계산": None if r is None else {"기준(분)": rd(r["base"]), "경과(분)": rd(r["elapsed"]), "보정 후 남은(분)": rd(r["remaining"])},
+            "status": status,
         })
-    return {"station": station, "rowCount": len(rows),
+    return {"station": station, "now": now.strftime("%Y-%m-%d %H:%M:%S"), "rowCount": len(rows),
             "totalCount": rows[0].get("totalCount") if rows else None, "rows": out}
 
 
