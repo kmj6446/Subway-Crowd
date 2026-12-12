@@ -284,6 +284,102 @@ def arrivals(
     }
 
 
+# ---------- 실시간 열차 위치 (지도용) ----------
+POS_URL = "http://swopenAPI.seoul.go.kr/api/subway/{key}/json/realtimePosition/0/{n}/{line}"
+POS_STATUS = {"0": "진입", "1": "도착", "2": "출발", "3": "전역 출발"}
+_pos_cache: dict[str, tuple[float, list]] = {}
+
+
+def fetch_positions(sid: str) -> list[dict]:
+    if not API_KEY:
+        raise HTTPException(500, "SEOUL_SUBWAY_KEY 환경변수가 설정되지 않았습니다.")
+    hit = _pos_cache.get(sid)
+    if hit and time.time() - hit[0] < 10:
+        return hit[1]
+    last = ""
+    for n in (300, 100):  # 범위 제한에 걸리면 줄여서 재시도
+        url = POS_URL.format(key=API_KEY, n=n, line=quote(LINE_NAMES[sid]))
+        try:
+            data = requests.get(url, timeout=8).json()
+        except Exception as e:
+            raise HTTPException(502, f"서울시 API 호출 실패: {e}")
+        err = data.get("errorMessage", data)
+        if "realtimePositionList" in data:
+            rows = data["realtimePositionList"]; break
+        if err.get("code") == "INFO-200":
+            rows = []; break
+        last = f"{err.get('code', '')} {err.get('message', '')}"
+    else:
+        raise HTTPException(502, f"서울시 위치 API 오류: {last}")
+    _pos_cache[sid] = (time.time(), rows)
+    return rows
+
+
+@router.get("/positions")
+def positions(
+    line: str = Query("1001", description="호선 ID"),
+    station: str | None = Query(None, description="내 역 (있으면 열차별 도착 예정·혼잡도 결합)"),
+):
+    if line not in LINE_NAMES:
+        raise HTTPException(400, "지원하지 않는 호선입니다.")
+    rows = fetch_positions(line)
+    now = datetime.now(KST)
+
+    arr: dict[str, dict] = {}
+    arr_error = None
+    if station:
+        try:  # 도착정보 API의 열차번호(btrainNo)와 위치 API의 trainNo가 같다
+            res = arrivals(station=station, line=line, direction=None, limit=20)
+            for ln in res["lines"]:
+                for g in ln["directions"]:
+                    for c in g["trains"]:
+                        arr[str(c["trainNo"])] = c
+        except HTTPException as e:
+            arr_error = e.detail
+
+    trains = []
+    for i in rows:
+        if i.get("subwayId") and i["subwayId"] != line:
+            continue
+        no = str(i.get("trainNo") or "")
+        d = ("내선", "외선") if line == "1002" else ("상행", "하행")
+        direction = d[0] if str(i.get("updnLine")) == "0" else d[1]
+        express = str(i.get("directAt")) in ("1", "7")
+        base = crowd_level({"btrainSttus": "급행" if express else "일반"}, direction, 0, now)
+        a = arr.get(no)
+        trains.append({
+            "trainNo": no,
+            "station": pretty(i.get("statnNm")),
+            "status": POS_STATUS.get(str(i.get("trainSttus")), ""),
+            "direction": direction,
+            "destination": pretty(i.get("statnTnm")),
+            "express": express,
+            "updatedMinAgo": minutes_ago(i.get("recptnDt") or i.get("lastRecptnDt") or ""),
+            "crowd": a["crowd"] if a else base,
+            "crowdFull": bool(a),  # True면 앞 열차 간격까지 반영된 값
+            "toStation": {"etaMinutes": a["etaMinutes"], "etaIsEstimate": a["etaIsEstimate"]} if a else None,
+        })
+    return {"line": line, "lineName": LINE_NAMES[line], "station": station,
+            "now": now.strftime("%H:%M:%S"), "arrivalError": arr_error, "trains": trains}
+
+
+@router.get("/linecheck")
+def linecheck():
+    """전 호선 위치 API 점검용: 호선별 열차 수, 역 이름 샘플, 오류 (제출 전 삭제해도 됨)"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(sid):
+        try:
+            rows = fetch_positions(sid)
+            names = sorted({r.get("statnNm") for r in rows if r.get("statnNm")})
+            return {"line": LINE_NAMES[sid], "id": sid, "ok": True, "trains": len(rows), "sampleStations": names[:3]}
+        except HTTPException as e:
+            return {"line": LINE_NAMES[sid], "id": sid, "ok": False, "error": e.detail}
+
+    with ThreadPoolExecutor(8) as ex:
+        return list(ex.map(one, LINE_NAMES))
+
+
 @router.get("/debug")
 def debug(station: str = Query(...)):
     """원본 응답 행과 표시/제외 여부를 보여주는 점검용 (제출 전 삭제해도 됨)."""

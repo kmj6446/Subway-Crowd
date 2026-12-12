@@ -1,0 +1,138 @@
+/* 지하철 열차 위치·예상 혼잡도 - 화면 스타일 */
+
+:root {
+  --ink: #1d2733;
+  --sub: #5c6b7a;
+  --line: #d8dee5;
+  --bg: #f6f8fa;
+  --focus: #1a6fd4;
+  /* 혼잡도 색 (지도 마커 색은 index.html 의 CROWD_COLOR 와 같게 유지) */
+  --ok: #2e9e5b;
+  --mid: #e0a800;
+  --bad: #d33;
+}
+
+* { box-sizing: border-box; }
+
+html, body { height: 100%; margin: 0; }
+
+body {
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: Pretendard, system-ui, -apple-system, "Malgun Gothic", sans-serif;
+}
+
+[hidden] { display: none !important; }
+
+/* 화면에는 안 보이고 스크린리더만 읽는 텍스트 */
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ---------- 상단 조작 영역 ---------- */
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  background: #fff;
+  border-bottom: 1px solid var(--line);
+}
+
+.bar h1 { margin: 0 8px 0 0; font-size: 16px; }
+
+input, select, button {
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  font: inherit;
+}
+
+button { cursor: pointer; }
+button.on { background: var(--ink); border-color: var(--ink); color: #fff; }
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+/* 호선 선택: 고른 호선의 노선색 막대를 옆에 보여준다 */
+.field { display: flex; align-items: center; gap: 6px; }
+.chip {
+  display: inline-block;
+  width: 6px;
+  height: 26px;
+  border-radius: 3px;
+  background: var(--lc, #999);
+}
+
+.tabs { display: flex; gap: 4px; }
+
+.legend {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  color: var(--sub);
+  font-size: 12px;
+}
+.dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 3px;
+  border-radius: 50%;
+  vertical-align: -1px;
+}
+.dot.ok  { background: var(--ok); }
+.dot.mid { background: var(--mid); }
+.dot.bad { background: var(--bad); }
+
+/* ---------- 안내 영역 ---------- */
+
+#notice {
+  padding: 6px 12px;
+  border-bottom: 1px solid #f0e2a8;
+  background: #fff8e1;
+  font-size: 13px;
+}
+.chipbtn { margin: 2px 4px 2px 0; padding: 2px 8px; font-size: 12px; }
+
+#msg { min-height: 22px; padding: 4px 12px; color: var(--sub); font-size: 12px; }
+
+/* ---------- 지도 / 목록 ---------- */
+
+#map { flex: 1; min-height: 300px; }
+
+#list {
+  flex: 1;
+  max-width: 560px;
+  padding: 0 12px 16px;
+  overflow: auto;
+}
+#list h3 { margin: 14px 0 2px; }
+#list h4 { margin: 8px 0 0; color: #444; }
+#list small { color: var(--sub); }
+
+.card {
+  margin: 8px 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+.card.여유 { border-left: 6px solid var(--ok); }
+.card.보통 { border-left: 6px solid var(--mid); }
+.card.혼잡 { border-left: 6px solid var(--bad); }
