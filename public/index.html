@@ -185,13 +185,13 @@ async function refresh() {
       const pos = [c[0] + (i - 1) * 0.0005, c[1] + sign * 0.0007];
       const lv = t.crowd.level;
       const to = !d.station ? ''
-        : t.toStation ? `<b>${esc(d.station)}까지 약 ${t.toStation.etaMinutes}분</b>${t.toStation.etaIsEstimate ? ' <small>(정거장 수 기반 추정)</small>' : ''}<br>`
+        : t.toStation ? `<b>${esc(d.station)}까지 약 ${t.toStation.etaMinutes}분</b><br>`
         : `<small>${esc(d.station)} 도착 예정 정보 없음 (내 역으로 오지 않는 열차이거나, 서울시가 아직 제공하지 않는 열차)</small><br>`;
       const note = d.station && !t.crowdFull ? ' · 내 역 기준 간격은 반영 전' : '';
       L.circleMarker(pos, {radius: t.toStation ? 10 : 8, color: t.express ? '#111' : '#fff', weight: t.express ? 3 : 2, fillColor: CROWD_COLOR[lv], fillOpacity:.92})
-        .bindPopup(`<b>${t.destination ? esc(t.destination) + '행' : '행선지 확인 중'}</b>${t.express ? ' (급행)' : ''} · ${esc(t.direction)}<br>현재 ${esc(t.station)} ${esc(t.status)}<br>${to}`
+        .bindPopup(`<b>${t.destination ? esc(t.destination) + '행' : '행선지 확인 중'}</b>${t.express ? ' <b class="exp">급행</b>' : ''} · ${esc(t.direction)}<br>현재 ${esc(t.station)} ${esc(t.status)}<br>${to}`
           + `혼잡도 <b>${esc(lv)}</b><br><small>${esc(t.crowd.reasons.join(', ') || '가산 요인 없음')}${note}</small><br>`
-          + `<small>열차 ${esc(t.trainNo)} · ${t.updatedMinAgo ?? '?'}분 전 데이터</small>`).addTo(trLayer);
+          + `<small>열차 ${esc(t.trainNo)}</small>`).addTo(trLayer);
       placed++;
     });
     $('msg').textContent = `${d.lineName} 열차 ${d.trains.length}대 중 ${placed}대 표시 · ${d.now} 갱신`
@@ -202,6 +202,17 @@ async function refresh() {
 setInterval(() => { if (!document.hidden && !$('map').hidden && cur.sid) refresh(); }, 20000);
 
 // ---------- 목록 탭 ----------
+// ---------- 목록 카드 문구 ----------
+const expTag = type => type && type !== '일반' ? ` <b class="exp">${esc(type)}</b>` : '';
+function etaText(c) {
+  if (c.etaMinutes >= 1) return `약 ${c.etaMinutes}분 후 도착`;
+  return c.stationsAway === 0 && /도착/.test(c.message || '') ? '도착' : '곧 도착';
+}
+function awayText(c) {   // 'n전 역(현재 역)'
+  if (!c.stationsAway) return '';
+  const m = /\(([^)]+)\)\s*$/.exec(c.message || '');
+  return `<br>${c.stationsAway}전 역${m ? '(' + esc(m[1]) + ')' : ''}`;
+}
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
 async function loadList(name) {
   const out = $('list');
@@ -217,8 +228,8 @@ async function loadList(name) {
       for (const g of ln.directions) {
         const h4 = el('h4'); h4.textContent = g.direction + (g.heading ? ' · ' + g.heading : ''); out.append(h4);
         g.trains.forEach(c => out.append(el('div', 'card ' + c.crowd.level,
-          `<b>${c.destination ? esc(c.destination) + '행' : '행선지 확인 중'}${c.type && c.type !== '일반' ? ' (' + esc(c.type) + ')' : ''}</b> · ${esc(c.crowd.level)}<br>
-           <b>약 ${c.etaMinutes}분</b> 후 도착<br><small>${esc(c.crowd.reasons.join(', ') || '가산 요인 없음')}<br>${esc(c.message || '')} · ${c.updatedMinAgo ?? '?'}분 전 데이터를 현재 시각 기준으로 보정</small>`)));
+          `<b>${c.destination ? esc(c.destination) + '행' : '행선지 확인 중'}</b>${expTag(c.type)} · ${esc(c.crowd.level)}<br>
+           <b>${etaText(c)}</b><br><small>${esc(c.crowd.reasons.join(', ') || '가산 요인 없음')}${awayText(c)}</small>`)));
         if (g.note) { const n = el('div', 'card'); n.innerHTML = '<small></small>'; n.firstChild.textContent = g.note; out.append(n); }
       }
     }

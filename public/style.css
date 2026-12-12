@@ -151,3 +151,5 @@ select:focus-visible {
 .card.여유 { border-left: 6px solid var(--ok); }
 .card.보통 { border-left: 6px solid var(--mid); }
 .card.혼잡 { border-left: 6px solid var(--bad); }
+
+.exp { color: #d32f2f; font-weight: 700; }
