@@ -68,8 +68,8 @@ body {
 .bar.top { padding-bottom: 4px; border-bottom: 0; }
 .bar.controls { padding-top: 4px; }
 
-.brand h1 { margin: 0; font-size: 17px; }
-.brand p { margin: 1px 0 0; color: var(--sub); font-size: 12px; }
+.brand h1 { margin: 0; font-size: 24px; line-height: 1.25; }
+.brand p { margin: 2px 0 0; color: var(--sub); font-size: 15px; }
 .tools { display: flex; gap: 6px; margin-left: auto; }
 
 input, select, button {
@@ -213,26 +213,7 @@ select:focus-visible {
 .card.보통 { border-left: 6px solid var(--mid); }
 .card.주의 { border-left: 6px solid var(--warn); }
 .card.혼잡 { border-left: 6px solid var(--bad); }
-.card.best { box-shadow: 0 0 0 2px var(--ok); }
 
-.rec {
-  display: inline-block;
-  margin-left: 6px;
-  padding: 1px 8px;
-  border-radius: 10px;
-  background: var(--ok);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 700;
-  vertical-align: 1px;
-}
-.recline {
-  margin: 6px 0 0;
-  padding: 6px 10px;
-  border-radius: 8px;
-  background: var(--soft);
-  font-size: 13px;
-}
 
 .exp { color: #e53935; font-weight: 700; }
 [data-theme="dark"] .exp { color: #ff6b66; }
@@ -330,7 +311,8 @@ select:focus-visible {
 #foot { padding: 6px 12px; border-top: 1px solid var(--line); background: var(--card); color: var(--sub); font-size: 11px; line-height: 1.5; }
 
 @media (max-width: 640px) {
-  .brand p { display: none; }
+  .brand h1 { font-size: 21px; }
+  .brand p { font-size: 14px; }
   #list, #curve { max-width: none; }
   .chart { height: 150px; }
 }

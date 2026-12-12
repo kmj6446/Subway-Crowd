@@ -39,10 +39,11 @@ LINE_NAMES = {
 }
 
 # API가 쓰는 이름 -> 화면에 보여줄 이름 (API 쪽 표기가 실제 역명과 다른 경우)
-DISPLAY_NAMES = {"세종왕릉": "세종대왕릉"}
+DISPLAY_NAMES = {"세종왕릉": "세종대왕릉", "올림픽공원(한국체대)": "올림픽공원"}
 API_NAMES = {v: k for k, v in DISPLAY_NAMES.items()}
-# 같은 역인데 호선마다 API 역명이 다른 경우: 화면 이름 -> 함께 조회할 다른 API 이름 (scripts/build_stations.py 의 MERGE 와 짝)
-ALT_API = {"올림픽공원(한국체대)": ["올림픽공원"]}   # 5호선 '올림픽공원(한국체대)' + 9호선 '올림픽공원'
+# 같은 역인데 호선마다 API 역명이 다른 경우, 함께 조회할 다른 API 이름 (화면 이름 -> [API 이름]).
+# 올림픽공원: 5호선 API 이름은 '올림픽공원(한국체대)'(위 DISPLAY_NAMES), 9호선 API 이름은 '올림픽공원'
+ALT_API = {"올림픽공원": ["올림픽공원"]}
 
 
 def api_station(name: str) -> str:

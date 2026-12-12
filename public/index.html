@@ -15,7 +15,7 @@
 <section id="help" hidden>
   <ul>
     <li><b>호선</b>을 고르면 그 호선의 실시간 열차가 지도에 나옵니다. 열차를 누르면 행선지·현재 위치·혼잡도를 볼 수 있어요.</li>
-    <li><b>내 역</b>을 입력하면 열차가 내 역까지 몇 분 걸리는지, 어느 열차가 가장 여유로운지 알려줍니다. (목록 탭)</li>
+    <li><b>내 역</b>을 입력하면 열차가 내 역까지 몇 분 걸리는지, 열차별 예상 혼잡도를 알려줍니다. (목록 탭)</li>
     <li><b>시간대</b> 탭에서는 그 역의 하루 혼잡도를 보고, 덜 붐비는 시간을 고를 수 있어요.</li>
     <li>★를 누르면 자주 가는 역을 저장합니다. 이 브라우저에만 저장돼요.</li>
   </ul>
@@ -303,20 +303,6 @@ function etaText(c) {
   if (c.etaMinutes >= 1) return `약 ${c.etaMinutes}분 후 도착`;
   return c.stationsAway === 0 && /도착/.test(c.message || '') ? '도착' : '곧 도착';
 }
-// 같은 방향 열차들 중 가장 여유로운 열차 (혼잡도 %가 없으면 단계로 비교)
-const LEVEL_MID = {여유: 60, 보통: 105, 주의: 140, 혼잡: 170};
-const crowdRank = c => c.crowd.pct ?? LEVEL_MID[c.crowd.level] ?? 100;
-function pickBest(trains) {
-  if (trains.length < 2) return {};
-  const first = trains[0];
-  let best = first;
-  trains.forEach(c => { if (crowdRank(c) < crowdRank(best) - 4) best = c; });   // 4%p 이내 차이는 같은 것으로 본다
-  if (best !== first) {
-    return {train: best, text: `약 ${best.etaMinutes}분 뒤 열차가 가장 여유로워요 (${best.crowd.level}${best.crowd.pct != null ? ' · 평소 약 ' + best.crowd.pct + '%' : ''}). 지금 오는 열차는 ${first.crowd.level}이에요.`};
-  }
-  const worse = trains.slice(1).some(c => crowdRank(c) > crowdRank(first) + 4);
-  return worse ? {train: first, text: `지금 도착하는 열차가 가장 여유로워요 (${first.crowd.level}).`} : {};
-}
 function awayText(c) {   // 'n전 역(현재 역)'
   if (!c.stationsAway) return '';
   const m = /\(([^)]+)\)\s*$/.exec(c.message || '');
@@ -336,10 +322,8 @@ async function loadList(name) {
       const h = el('h3'); h.textContent = ln.lineName; out.append(h);
       for (const g of ln.directions) {
         const h4 = el('h4'); h4.textContent = g.direction + (g.heading ? ' · ' + g.heading : ''); out.append(h4);
-        const best = pickBest(g.trains);
-        if (best.text) out.append(el('div', 'recline', esc(best.text)));
-        g.trains.forEach(c => out.append(el('div', 'card ' + c.crowd.level + (c === best.train ? ' best' : ''),
-          `<b>${c.destination ? esc(c.destination) + '행' : '행선지 확인 중'}</b>${expTag(c.type)} · ${esc(c.crowd.level)}${c === best.train ? '<span class="rec">추천</span>' : ''}<br>
+        g.trains.forEach(c => out.append(el('div', 'card ' + c.crowd.level,
+          `<b>${c.destination ? esc(c.destination) + '행' : '행선지 확인 중'}</b>${expTag(c.type)} · ${esc(c.crowd.level)}<br>
            <b>${etaText(c)}</b>${awayText(c)}`)));
         if (g.note) { const n = el('div', 'card'); n.innerHTML = '<small></small>'; n.firstChild.textContent = g.note; out.append(n); }
       }
