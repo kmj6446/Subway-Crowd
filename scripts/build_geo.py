@@ -33,7 +33,7 @@ def norm(n: str) -> str:
     return n
 
 
-g = pd.read_csv(src, encoding="utf-8-sig")
+g = pd.read_csv(src, encoding="utf-8-sig", dtype={0: str})
 g.columns = ["n", "name", "line", "lon", "lat"]
 g["sid"] = g["line"].map(LINEMAP)
 g["k"] = g["name"].map(norm)
@@ -42,7 +42,7 @@ for r in g.itertuples():
     by_name[r.k].append(r)
 
 stations = json.loads((ROOT / "public" / "stations.json").read_text(encoding="utf-8"))["stations"]
-geo, missing = {}, []
+geo, codes, missing = {}, {}, []
 for name, ids in stations.items():
     for sid in ids:
         cand = by_name.get(norm(ALIAS.get(name, name)), [])
@@ -52,8 +52,11 @@ for name, ids in stations.items():
             missing.append(f"{sid}|{name}")
         else:
             geo[f"{sid}|{name}"] = [round(float(pick.lat), 6), round(float(pick.lon), 6)]
+            if same_line:                                    # 외부코드(시간표 조회용): 같은 호선으로 확인된 역만
+                codes[f"{sid}|{name}"] = str(pick.n).zfill(4)
 
 out = ROOT / "public" / "station_geo.json"
 out.write_text(json.dumps(geo, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-print(f"좌표 {len(geo)}개 저장 -> {out}")
+(ROOT / "api" / "station_codes.json").write_text(json.dumps(codes, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+print(f"좌표 {len(geo)}개 저장 -> {out}, 외부코드 {len(codes)}개 -> api/station_codes.json")
 print("좌표 없는 역:", missing)

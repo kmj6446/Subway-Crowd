@@ -10,8 +10,7 @@
   --notice-bg: #fff8e1;
   --notice-line: #f0e2a8;
   --soft: #eef3f8;
-  /* 좌우 여백: 넓은 화면에서는 본문(최대 860px)과 왼쪽 끝이 맞도록 늘어난다 */
-  --pad: max(12px, calc((100vw - 860px) / 2 + 16px));
+  --panel-w: 520px;   /* PC 오른쪽 패널 너비 */
   /* 혼잡도 색 (지도 마커 색은 index.html 의 CROWD_COLOR 와 같게 유지) */
   --ok: #2e9e5b;
   --mid: #e6b800;
@@ -186,18 +185,21 @@ select:focus-visible {
 
 /* ---------- 지도 / 목록 / 시간대 ---------- */
 
+/* 본문: 좁은 화면은 세로(탭 전환), 넓은 화면은 왼쪽 지도 + 오른쪽 패널 */
+#main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+#panel { display: contents; }
+#ptoggle { display: none; }
 #map { flex: 1; min-height: 300px; background: var(--bg); }
 .leaflet-container { background: var(--bg); font-family: inherit; }
 [data-theme="dark"] .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.92) contrast(.92); }
 [data-theme="dark"] .leaflet-control-attribution { background: rgba(28, 34, 43, .8); color: var(--sub); }
 [data-theme="dark"] .leaflet-control-attribution a { color: var(--focus); }
 
-/* 목록/시간대: 넓은 화면(PC)에서는 가운데에 읽기 좋은 폭으로 놓는다 */
+/* 목록/시간대: 넓은 화면(PC)에서도 왼쪽 정렬, 읽기 좋은 폭으로 제한 */
 #list, #curve {
   flex: 1;
   width: 100%;
   max-width: 860px;
-  margin: 0 auto;
   padding: 0 16px 20px;
   overflow: auto;
 }
@@ -229,8 +231,8 @@ select:focus-visible {
 .card.혼잡 { border-left: 6px solid var(--bad); }
 
 
-.exp { color: #e53935; font-weight: 700; }
-[data-theme="dark"] .exp { color: #ff6b66; }
+.exp, .arrive { color: #e53935; font-weight: 700; }
+[data-theme="dark"] .exp, [data-theme="dark"] .arrive { color: #ff6b66; }
 .lv.여유 { color: var(--ok); }
 .lv.보통 { color: var(--mid); }
 .lv.주의 { color: var(--warn); }
@@ -328,7 +330,45 @@ select:focus-visible {
 #foot { padding: 6px 12px; border-top: 1px solid var(--line); background: var(--card); color: var(--sub); font-size: 11px; line-height: 1.5; }
 
 @media (min-width: 900px) {
-  .chart { height: 260px; }
+  #main { position: relative; overflow: hidden; flex-direction: row; }
+  #map { min-height: 0; }
+  /* 오른쪽 패널: 기본은 화면 밖으로 접혀 있고, body.panel-open 일 때 밀려 들어온다 */
+  #panel {
+    display: flex;
+    flex-direction: column;
+    flex: 0 0 var(--panel-w);
+    width: var(--panel-w);
+    min-height: 0;
+    margin-right: calc(-1 * var(--panel-w));
+    border-left: 1px solid var(--line);
+    background: var(--bg);
+    visibility: hidden;
+    transition: margin-right .3s ease, visibility 0s .3s;
+  }
+  body.panel-open #panel { margin-right: 0; visibility: visible; transition: margin-right .3s ease, visibility 0s; }
+  #list, #curve { max-width: none; }
+  #tMap { display: none; }
+  .chart { height: 220px; }
+
+  /* 패널 여닫기 버튼: 화면 오른쪽 가운데 */
+  #ptoggle {
+    display: block;
+    position: absolute;
+    top: 50%;
+    right: 0;
+    z-index: 1200;
+    width: 28px;
+    height: 72px;
+    padding: 0;
+    border-right: 0;
+    border-radius: 12px 0 0 12px;
+    box-shadow: -2px 2px 8px rgba(0, 0, 0, .18);
+    font-size: 22px;
+    line-height: 1;
+    transform: translateY(-50%);
+    transition: right .3s ease;
+  }
+  body.panel-open #ptoggle { right: var(--panel-w); }
 }
 
 @media (max-width: 640px) {
@@ -341,11 +381,5 @@ select:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .col i { animation: none; }
   .card { transition: none; }
+  #panel, #ptoggle { transition: none; }
 }
-
-/* 상단 막대·안내·하단 문구도 본문과 같은 폭에 맞춘다 (배경색은 화면 전체 폭 유지) */
-.bar, .legendbar, #favbar, .linebar, #notice, #msg, #help, #foot {
-  padding-left: var(--pad);
-  padding-right: var(--pad);
-}
-.tools { margin-right: 0; }

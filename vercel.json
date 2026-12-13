@@ -1,7 +1,7 @@
 {
   "regions": ["icn1"],
   "functions": {
-    "api/index.py": { "includeFiles": "api/crowd_stats.json" }
+    "api/index.py": { "includeFiles": "api/*.json" }
   },
   "rewrites": [
     { "source": "/api/:op", "destination": "/api/index?op=:op" }

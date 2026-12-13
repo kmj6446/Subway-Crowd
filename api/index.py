@@ -77,12 +77,28 @@ async def restore_path(request: Request, call_next):
     return await call_next(request)
 
 
+DIR_RANK = {"상행": 0, "내선": 0, "하행": 1, "외선": 1}
+STALE_WORDS = re.compile(r"도착|출발|진입|통과")   # 시차가 지나면 의미가 없어지는 문구
+
+
+def _core(name: str | None) -> str:
+    return re.sub(r"\(.*?\)", "", name or "").strip()
+
+
+def clean_rows(rows: list[dict], station: str) -> list[dict]:
+    """같은 열차가 두 번 오면 최신 행만 남기고, 이 역이 종착인 열차(내리는 사람만 있는 열차)는 뺀다."""
+    latest: dict[str, dict] = {}
+    for i in rows:
+        k = i.get("btrainNo") or id(i)
+        if k not in latest or (i.get("recptnDt") or "") > (latest[k].get("recptnDt") or ""):
+            latest[k] = i
+    me = _core(station)
+    return [i for i in latest.values() if _core(destination(i)) != me]
+
+
 @app.exception_handler(StarletteHTTPException)
 async def http_error(request: Request, exc: StarletteHTTPException):
-    body = {"detail": exc.detail}
-    if exc.status_code == 404:
-        body["path_seen"] = request.url.path  # 경로 문제 진단용
-    return JSONResponse(body, status_code=exc.status_code)
+    return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
 _cache: dict[str, tuple[float, list]] = {}
 
 
@@ -389,7 +405,10 @@ def arrivals(
             groups.setdefault((d, heading(i) or ""), []).append(i)
 
         dirs = []
-        for (d, head), rows in sorted(groups.items()):
+        for (d, head), rows in sorted(groups.items(), key=lambda kv: (DIR_RANK.get(kv[0][0], 2), kv[0][1])):
+            rows = clean_rows(rows, station)
+            if not rows:   # 이 역에서 종착하는 열차뿐이면 탈 수 있는 열차가 아니므로 방향 자체를 숨긴다
+                continue
             trains = []
             for i in rows:
                 est = estimate(i, now)
@@ -406,6 +425,7 @@ def arrivals(
                     "destination": pretty(destination(i)),
                     "type": i.get("btrainSttus"),
                     "message": pretty(i.get("arvlMsg2")),
+                    "currentStation": pretty(i.get("arvlMsg3")),   # 열차가 지금 있는 역(문구에 괄호가 없을 때 대신 쓴다)
                     "stationsAway": n,
                     "etaMinutes": round(mins),  # recptnDt 시차 보정 후
                     "etaIsEstimate": is_est,
@@ -413,32 +433,81 @@ def arrivals(
                     "crowd": crowd_level(i, d, gap, now, line=sid, station=pretty(i.get("statnNm")), eta_min=mins),
                 })
 
-            note = None
-            if not cards:  # 표시할 열차가 없을 때는 이유와 실제 받은 문구를 함께 보여준다
+            note, departures = None, []
+            if not cards:  # 표시할 열차가 없을 때
                 an = [(analyze(i, now), i) for i in rows]
                 far = [a["remaining"] for a, _ in an if a["status"] == "ok"]
-                passed = sorted((a["elapsed"], i.get("arvlMsg2") or "") for a, i in an if a["status"] == "passed")
-                departed = [a["elapsed"] for a, _ in an if a["status"] == "departed"]
-                no_time = [i.get("arvlMsg2") or "" for a, i in an if a["status"] == "no_time"]
                 if far:
-                    note = f"{MAX_ETA_MIN}분 안에 도착하는 열차가 없습니다. 가장 가까운 열차는 약 {round(min(far))}분 뒤에 옵니다."
-                elif passed:
-                    note = (f"서울시 도착 정보가 약 {round(passed[0][0])}분 전 데이터입니다 (받은 문구: \"{passed[0][1]}\"). "
-                            "시차 보정 후 이미 지나간 열차로 판단해 표시하지 않았습니다. 잠시 후 다시 확인해 주세요.")
-                elif departed:
-                    note = f"다음 열차 정보가 제공되지 않습니다. 확인된 가장 최근 열차는 약 {round(min(departed))}분 전 출발했습니다."
+                    note = f"가장 가까운 열차는 약 {round(min(far))}분 뒤에 옵니다."
                 else:
-                    note = f"도착 시간을 알 수 없는 열차만 조회됩니다. (받은 문구: \"{no_time[0] if no_time else ''}\")"
-            dirs.append({"direction": d, "heading": pretty(head) or None, "trains": cards, "note": note})
+                    departures = next_departures(sid, station, d, now)       # 시간표가 있으면 '출발 예정 시각'
+                    if not departures:   # 시간표도 없으면: 이미 지난 '도착/출발' 문구는 보여주지 않는다
+                        got = sorted(((a["elapsed"] or 0), i.get("arvlMsg2") or "") for a, i in an)
+                        msg = pretty(next((m for _, m in got if m), "")) or ""
+                        note = "다음 열차 정보가 아직 없습니다." if (not msg or STALE_WORDS.search(msg)) else msg
+            dirs.append({"direction": d, "heading": pretty(head) or None, "trains": cards, "note": note, "departures": departures})
         if dirs:
             lines.append({"subwayId": sid, "lineName": LINE_NAMES[sid], "directions": dirs})
 
     return {
         "station": station,
         "now": now.strftime("%Y-%m-%d %H:%M:%S"),
-        "note": "혼잡도는 역·시간대별 평균 통계(서울교통공사·9호선) 또는 노선 첨두값 기반 예상치이며, 통계가 없는 구간은 시간대 규칙으로 계산합니다. 코레일 구간 도착 시간은 정거장 수 기반 추정치입니다.",
+        "note": "혼잡도는 평균 통계 기반 예상치, 코레일 구간 도착 시간은 추정치입니다.",
         "lines": lines,
     }
+
+
+# ---------- 시간표: 출발역의 '다음 열차 출발 예정' ----------
+# 서울교통공사 1~8호선만 제공되는 시간표 API(같은 서울시 인증키). 코레일·공항철도 등은 시간표가 없어 기존 안내를 쓴다.
+TT_URL = "http://openapi.seoul.go.kr:8088/{key}/json/SearchSTNTimeTableByFRCodeService/1/1000/{code}/{week}/{inout}/"
+TT_TTL = 6 * 3600
+try:
+    CODES = json.loads((Path(__file__).parent / "station_codes.json").read_text(encoding="utf-8"))
+except Exception:
+    CODES = {}
+_tt_cache: dict[tuple, tuple[float, list]] = {}
+
+
+def timetable_rows(line: str, station: str, direction: str, dt: str) -> list[dict]:
+    """시간표 원본 행들(6시간 캐시). 코드가 없거나 실패하면 빈 목록."""
+    code = CODES.get(f"{line}|{station}")
+    if not (API_KEY and code and line in ("1001", "1002", "1003", "1004", "1005", "1006", "1007", "1008")):
+        return []
+    key = (code, dt, direction)
+    hit = _tt_cache.get(key)
+    if hit and time.time() - hit[0] < TT_TTL:
+        return hit[1]
+    week = {"w": "1", "sa": "2", "su": "3"}[dt]
+    inout = "1" if direction in ("상행", "내선") else "2"
+    rows: list[dict] = []
+    try:
+        r = requests.get(TT_URL.format(key=API_KEY, code=code, week=week, inout=inout), timeout=5)
+        rows = (r.json().get("SearchSTNTimeTableByFRCodeService") or {}).get("row") or []
+    except Exception:
+        return []        # 실패는 캐시하지 않는다 (다음 요청에서 다시 시도)
+    _tt_cache[key] = (time.time(), rows)
+    return rows
+
+
+def _hm(text: str | None) -> int | None:
+    m = re.match(r"(\d{1,2}):(\d{2})", text or "")
+    if not m or text.startswith("00:00:00"):
+        return None
+    h = int(m.group(1))
+    return (h + 24 if h < 3 else h) * 60 + int(m.group(2))      # 자정 넘은 열차(00~02시)는 24시 이후로 센다
+
+
+def next_departures(line: str, station: str, direction: str, now: datetime, count: int = 3) -> list[dict]:
+    rows = timetable_rows(line, station, direction, day_type(now))
+    nowm = (now.hour + 24 if now.hour < 3 else now.hour) * 60 + now.minute
+    out = []
+    for r in rows:
+        t = _hm(r.get("LEFTTIME")) or _hm(r.get("ARRIVETIME"))
+        if t is not None and t >= nowm:
+            out.append((t, r))
+    out.sort(key=lambda x: x[0])
+    return [{"time": f"{(t // 60) % 24:02d}:{t % 60:02d}", "destination": pretty((r.get("SUBWAYENAME") or "").strip()) or None}
+            for t, r in out[:count]]
 
 
 # ---------- 실시간 열차 위치 (지도용) ----------
@@ -519,57 +588,6 @@ def positions(
         })
     return {"line": line, "lineName": LINE_NAMES[line], "station": station,
             "now": now.strftime("%H:%M:%S"), "arrivalError": arr_error, "trains": trains}
-
-
-@router.get("/linecheck")
-def linecheck():
-    """전 호선 위치 API 점검용: 호선별 열차 수, 역 이름 샘플, 오류 (제출 전 삭제해도 됨)"""
-    from concurrent.futures import ThreadPoolExecutor
-
-    def one(sid):
-        try:
-            rows = fetch_positions(sid)
-            names = sorted({r.get("statnNm") for r in rows if r.get("statnNm")})
-            return {"line": LINE_NAMES[sid], "id": sid, "ok": True, "trains": len(rows), "sampleStations": names[:3]}
-        except HTTPException as e:
-            return {"line": LINE_NAMES[sid], "id": sid, "ok": False, "error": e.detail}
-
-    with ThreadPoolExecutor(8) as ex:
-        return list(ex.map(one, LINE_NAMES))
-
-
-@router.get("/debug")
-def debug(station: str = Query(...), line: str | None = Query(None, description="호선 ID (예: 1008)")):
-    """원본 응답 행과 표시/제외 사유, 시간 계산 과정을 보여주는 점검용 (제출 전 삭제해도 됨)."""
-    rows = fetch_station(station)
-    now = datetime.now(KST)
-    reasons = {"departed": "제외: 이미 출발한 열차", "no_time": "제외: 도착 시간 정보 없음",
-               "passed": "제외: 시차 보정 후 이미 지나감(데이터가 오래됨)"}
-    out = []
-    for i in rows:
-        sid = i.get("subwayId")
-        if line and sid != line:
-            continue
-        r = analyze(i, now) if sid in LINE_NAMES else None
-        if r is None:
-            status = "제외: 미지원 호선"
-        elif r["status"] != "ok":
-            status = reasons[r["status"]]
-        elif r["remaining"] > MAX_ETA_MIN:
-            status = f"제외: {MAX_ETA_MIN}분 초과"
-        else:
-            status = "표시 대상"
-        rd = lambda v: None if v is None else round(v, 1)
-        out.append({
-            "line": LINE_NAMES.get(sid, sid), "updnLine": i.get("updnLine"),
-            "trainLineNm": i.get("trainLineNm"), "bstatnNm": i.get("bstatnNm"),
-            "type": i.get("btrainSttus"), "arvlCd": i.get("arvlCd"),
-            "arvlMsg2": i.get("arvlMsg2"), "barvlDt": i.get("barvlDt"), "recptnDt": i.get("recptnDt"),
-            "계산": None if r is None else {"기준(분)": rd(r["base"]), "경과(분)": rd(r["elapsed"]), "보정 후 남은(분)": rd(r["remaining"])},
-            "status": status,
-        })
-    return {"station": station, "now": now.strftime("%Y-%m-%d %H:%M:%S"), "rowCount": len(rows),
-            "totalCount": rows[0].get("totalCount") if rows else None, "rows": out}
 
 
 # Vercel이 함수에 넘기는 경로 형태(/api/..., /api/index/..., 접두어 없음)에 상관없이 동작하도록 여러 접두어로 등록

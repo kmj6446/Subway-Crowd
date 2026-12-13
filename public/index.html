@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <header class="bar top">
-  <div class="brand"><h1>콩나물 지하철</h1><p>내가 타야 할 열차, 얼마나 붐빌까?</p></div>
+  <div class="brand"><h1>콩나물 지하철</h1><p>나는 붐비는 지하철이 싫어!</p></div>
   <span class="tools">
     <button id="helpBtn" type="button" aria-expanded="false" aria-controls="help">사용법</button>
     <button id="theme" type="button" aria-label="화면 테마 바꾸기" title="라이트/다크 전환">☾</button>
@@ -35,7 +35,11 @@
 <div id="stlines" class="linebar" hidden></div>
 <div id="notice" hidden></div>
 <div id="msg"></div>
-<div id="map"></div><div id="list" hidden></div><div id="curve" hidden></div>
+<main id="main">
+  <div id="map"></div>
+  <button id="ptoggle" type="button" aria-controls="panel" aria-expanded="false" aria-label="패널 펼치기">‹</button>
+  <aside id="panel"><div id="list" hidden></div><div id="curve" hidden></div></aside>
+</main>
 <footer id="foot">데이터: 서울 열린데이터광장 실시간 지하철 도착·위치 / 혼잡도: 서울교통공사·서울시메트로9호선 역별 시간대 통계, 코레일 구간은 노선 첨두값 기반 추정 / 지도 © OpenStreetMap</footer>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
@@ -208,6 +212,7 @@ function apply(center) {
   renderFav();
   drawRoute(sid);
   if (center || lineChanged) moveMap(sid, name);
+  if (name && wide.matches) setPanel(true);   // 넓은 화면에서는 역을 고르면 오른쪽 패널이 열린다
   loadList(name);
   if (!$('curve').hidden) loadCurve();
   refresh();
@@ -245,8 +250,10 @@ function drawRoute(sid) {
     const [id, ...nm] = k.split('|');
     if (id !== sid) continue;
     const name = nm.join('|'), sel = !!cur.name && norm(name) === norm(cur.name);
-    L.circleMarker(GEO[k], {radius: sel ? 8 : 3, color: sel ? '#111' : color, weight: sel ? 3 : 1.5, fillColor:'#fff', fillOpacity:1})
-      .bindTooltip(name, {permanent: sel, direction:'top'}).addTo(stLayer);
+    L.circleMarker(GEO[k], {radius: sel ? 8 : 4, color: sel ? '#111' : color, weight: sel ? 3 : 1.5, fillColor:'#fff', fillOpacity:1})
+      .bindTooltip(name, {permanent: sel, direction:'top'})
+      .on('click', () => { $('ln').value = sid; $('st').value = name; apply(false); })   // 지도에서 역을 누르면 그 역을 조회한다
+      .addTo(stLayer);
   }
 }
 
@@ -282,7 +289,7 @@ async function refresh() {
       const lv = t.crowd.level;
       const to = !d.station ? ''
         : t.toStation ? `<b>${esc(d.station)}까지 약 ${t.toStation.etaMinutes}분</b><br>`
-        : `<small>${esc(d.station)} 도착 예정 정보 없음 (내 역으로 오지 않는 열차이거나, 서울시가 아직 제공하지 않는 열차)</small><br>`;
+        : `<small>${esc(d.station)} 도착 예정 정보 없음</small><br>`;
       const body = `<b class="tp-dest">${t.destination ? esc(t.destination) + '행' : '행선지 확인 중'}</b>${t.express ? ' <b class="exp">급행</b>' : ''} · ${esc(t.direction)}<br>현재 ${esc(t.station)} ${esc(t.status)}<br>${to}`
         + `혼잡도 <b class="lv ${lv}">${esc(lv)}</b><br><small>열차 ${esc(t.trainNo)}</small>`;
       L.circleMarker(pos, {radius: t.toStation ? 10 : 8, color: t.express ? '#111' : '#fff', weight: t.express ? 3 : 2, fillColor: CROWD_COLOR[lv], fillOpacity:.92})
@@ -294,28 +301,35 @@ async function refresh() {
       + (d.arrivalError ? ` · 도착 예정 결합 실패: ${d.arrivalError}` : '');
   } catch (e) { $('msg').textContent = '오류: ' + e.message; }
 }
-setInterval(() => { if (!document.hidden && !$('map').hidden && cur.sid) refresh(); }, 20000);
+setInterval(() => {
+  if (document.hidden) return;
+  if (!$('map').hidden && cur.sid) refresh();
+  if (wide.matches && !$('list').hidden && cur.name) loadList(cur.name, true);   // 옆 패널의 목록도 같이 갱신
+}, 20000);
 
 // ---------- 목록 탭 ----------
 // ---------- 목록 카드 문구 ----------
 const expTag = type => type && type !== '일반' ? ` <b class="exp">${esc(type)}</b>` : '';
 function etaText(c) {
   if (c.etaMinutes >= 1) return `약 ${c.etaMinutes}분 후 도착`;
-  return c.stationsAway === 0 && /도착/.test(c.message || '') ? '도착' : '곧 도착';
+  return `<span class="arrive">${c.stationsAway === 0 && /도착/.test(c.message || '') ? '도착' : '곧 도착'}</span>`;
 }
-function awayText(c) {   // 'n전 역(현재 역)'
-  if (!c.stationsAway) return '';
+function awayText(c) {   // 'n전 역(현재 역)'. 서울시가 정거장 수를 주지 않는 행은 '현재 역'만 보여준다.
   const m = /\(([^)]+)\)\s*$/.exec(c.message || '');
-  return `<br><small>${c.stationsAway}전 역${m ? '(' + esc(m[1]) + ')' : ''}</small>`;
+  const name = m ? m[1] : (c.currentStation || '');
+  if (c.stationsAway) return `<br><small>${c.stationsAway}전 역${name ? '(' + esc(name) + ')' : ''}</small>`;
+  if (name && c.etaMinutes >= 1) return `<br><small>현재 ${esc(name)}</small>`;
+  return '';
 }
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
-async function loadList(name) {
-  const out = $('list');
+async function loadList(name, silent = false) {
+  const out = $('list'), keep = out.scrollTop;
   if (!name) { out.textContent = '내 역을 입력하면 도착 목록이 표시됩니다.'; return; }
-  out.textContent = '불러오는 중...';
+  if (!silent) out.textContent = '불러오는 중...';
   try {
     const r = await fetch('/api/arrivals?station=' + encodeURIComponent(name));
     const d = await r.json(); if (!r.ok) throw new Error(d.detail);
+    if (name !== cur.name) return;   // 기다리는 사이 다른 역을 골랐으면 버린다
     out.innerHTML = '';
     if (!d.lines.length) { out.textContent = '현재 조회되는 열차가 없습니다. (운행 종료 또는 미지원 역)'; return; }
     for (const ln of d.lines) {
@@ -328,6 +342,9 @@ async function loadList(name) {
         g.trains.forEach(c => out.append(el('div', 'card ' + c.crowd.level,
           `<b>${c.destination ? esc(c.destination) + '행' : '행선지 확인 중'}</b>${expTag(c.type)} · ${esc(c.crowd.level)}<br>
            <b>${etaText(c)}</b>${awayText(c)}`)));
+        (g.departures || []).forEach(x => out.append(el('div', 'card',
+          `<b>${x.destination ? esc(x.destination) + '행' : '행선지 확인 중'}</b><br><b>${esc(x.time)} 출발 예정</b>`)));
+        if (g.departures && g.departures.length) out.append(el('small', null, '시간표 기준 (실제와 다를 수 있음)'));
         if (g.note) { const n = el('div', 'card'); n.innerHTML = '<small></small>'; n.firstChild.textContent = g.note; out.append(n); }
       }
     }
@@ -338,7 +355,8 @@ async function loadList(name) {
       out.append(n);
     }
     out.append(el('small', null, esc(d.note)));
-  } catch (e) { out.textContent = '오류: ' + e.message; }
+    out.scrollTop = keep;
+  } catch (e) { if (!silent) out.textContent = '오류: ' + e.message; }
 }
 
 // ---------- 시간대 탭: 하루 혼잡도 그래프 ----------
@@ -430,19 +448,41 @@ function renderCurve() {
   lines.push(`가장 한산한 시간 <b>${binTime(lo[1])}</b> (약 ${lo[0]}%) · 가장 붐비는 시간 <b>${binTime(hi[1])}</b> (약 ${hi[0]}%)`);
   out.append(el('div', 'insight', lines.join('<br>')));
   out.append(el('small', null, curve.source === 'stat'
-    ? '<br>서울교통공사·서울시메트로9호선의 역별 30분 단위 평균 혼잡도 통계입니다. (100% = 정원, 실시간 값이 아님)'
-    : '<br>이 구간은 역별 통계가 없어 코레일 노선 첨두 혼잡도와 시간대 패턴으로 추정한 값입니다.'));
+    ? '<br>역별 평균 통계입니다. (100% = 정원, 실시간 아님)'
+    : '<br>노선 첨두값 기반 추정치입니다. (실시간 아님)'));
 }
 
+// 넓은 화면(900px 이상): 지도는 항상 왼쪽에 두고, 오른쪽 패널에서 목록/시간대를 전환한다.
+// 좁은 화면(휴대폰): 지도/목록/시간대를 탭으로 전환한다.
+const wide = matchMedia('(min-width: 900px)');
+let tab = 'map';
 function showTab(which) {   // 'map' | 'list' | 'curve'
-  $('map').hidden = which !== 'map'; $('list').hidden = which !== 'list'; $('curve').hidden = which !== 'curve';
+  tab = which;
+  if (wide.matches && which === 'map') which = 'list';
+  const showMap = wide.matches || which === 'map';
+  $('map').hidden = !showMap; $('list').hidden = which !== 'list'; $('curve').hidden = which !== 'curve';
   $('tMap').classList.toggle('on', which === 'map');
   $('tList').classList.toggle('on', which === 'list');
   $('tCurve').classList.toggle('on', which === 'curve');
-  if (which === 'map') { map.invalidateSize(); refresh(); }
+  map.invalidateSize();
+  if (showMap) refresh();
+  if (which === 'list' && cur.name) loadList(cur.name, true);
   if (which === 'curve') loadCurve();
 }
+wide.addEventListener('change', () => showTab(tab));
 $('tMap').onclick = () => showTab('map');
-$('tList').onclick = () => showTab('list');
-$('tCurve').onclick = () => showTab('curve');
+// 넓은 화면의 오른쪽 패널: 기본은 접혀 있고(지도가 꽉 찬 화면), 가운데 오른쪽 버튼이나 목록/시간대 버튼으로 펼친다.
+function setPanel(open) {
+  document.body.classList.toggle('panel-open', open);
+  const b = $('ptoggle');
+  b.textContent = open ? '›' : '‹';
+  b.setAttribute('aria-expanded', String(open));
+  b.setAttribute('aria-label', open ? '패널 접기' : '패널 펼치기');
+}
+$('ptoggle').onclick = () => setPanel(!document.body.classList.contains('panel-open'));
+$('main').addEventListener('transitionend', e => { if (e.propertyName === 'margin-right') map.invalidateSize(); });   // 지도 크기가 바뀐 뒤 타일을 다시 맞춘다
+$('tList').onclick = () => { if (wide.matches) setPanel(true); showTab('list'); };
+$('tCurve').onclick = () => { if (wide.matches) setPanel(true); showTab('curve'); };
+setPanel(false);
+showTab('map');
 </script></body></html>
