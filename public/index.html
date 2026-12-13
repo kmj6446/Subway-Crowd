@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <header class="bar top">
-  <div class="brand"><h1>콩나물 지하철</h1><p>나는 붐비는 지하철이 싫어!</p></div>
+  <div class="brand"><h1>콩나물 지하철</h1><p>내가 타야 할 열차, 얼마나 붐빌까?</p></div>
   <span class="tools">
     <button id="helpBtn" type="button" aria-expanded="false" aria-controls="help">사용법</button>
     <button id="theme" type="button" aria-label="화면 테마 바꾸기" title="라이트/다크 전환">☾</button>
@@ -322,6 +322,7 @@ function awayText(c) {   // 'n전 역(현재 역)'. 서울시가 정거장 수�
   return '';
 }
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+const lineCard = (color, cls, html) => { const e = el('div', cls, html); e.style.setProperty('--lc', color); return e; };
 async function loadList(name, silent = false) {
   const out = $('list'), keep = out.scrollTop;
   if (!name) { out.textContent = '내 역을 입력하면 도착 목록이 표시됩니다.'; return; }
@@ -339,10 +340,10 @@ async function loadList(name, silent = false) {
       h.append(pill); out.append(h);
       for (const g of ln.directions) {
         const h4 = el('h4'); h4.textContent = g.direction + (g.heading ? ' · ' + g.heading : ''); out.append(h4);
-        g.trains.forEach(c => out.append(el('div', 'card ' + c.crowd.level,
+        g.trains.forEach(c => out.append(lineCard(lc, 'card byline',
           `<b>${c.destination ? esc(c.destination) + '행' : '행선지 확인 중'}</b>${expTag(c.type)} · <b class="lv ${esc(c.crowd.level)}">${esc(c.crowd.level)}</b><br>
            <b>${etaText(c)}</b>${awayText(c)}`)));
-        (g.departures || []).forEach(x => out.append(el('div', 'card',
+        (g.departures || []).forEach(x => out.append(lineCard(lc, 'card byline',
           `<b>${x.destination ? esc(x.destination) + '행' : '행선지 확인 중'}</b><br><b>${esc(x.time)} 출발 예정</b>`)));
         if (g.departures && g.departures.length) out.append(el('small', null, '시간표 기준 (실제와 다를 수 있음)'));
         if (g.note) { const n = el('div', 'card'); n.innerHTML = '<small></small>'; n.firstChild.textContent = g.note; out.append(n); }

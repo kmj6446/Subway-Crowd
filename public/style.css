@@ -225,10 +225,7 @@ select:focus-visible {
 }
 .card { transition: background-color .25s ease, box-shadow .25s ease; }
 .card:hover { background: var(--soft); box-shadow: 0 2px 10px rgba(0, 0, 0, .12); }
-.card.여유 { border-left: 6px solid var(--ok); }
-.card.보통 { border-left: 6px solid var(--mid); }
-.card.주의 { border-left: 6px solid var(--warn); }
-.card.혼잡 { border-left: 6px solid var(--bad); }
+.card.byline { border-left: 6px solid var(--lc, #999); }   /* 호선 색 */
 
 
 .exp, .arrive { color: #e53935; font-weight: 700; }
